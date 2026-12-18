@@ -6,7 +6,7 @@
 //! - `ui/`      small reusable pieces (button, artwork, text rows)
 //! - `library`  reads the Steam Workshop folder
 //! - `backend`  starts and stops `linux-wallpaperengine`
-//! - `system/`  talks to the desktop (monitors)
+//! - `system/`  talks to the desktop (monitors, tray, Steam Workshop)
 //! - `config`   reads and writes the JSON files in ~/.config/lwe-gpui
 //! - `types/`   data structs and enums
 //! - `theme`    colors and sizes
@@ -23,41 +23,87 @@ mod views;
 
 use std::time::Duration;
 
-use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Bounds, Entity, QuitMode, TaskExt, WindowBounds, WindowOptions, prelude::*, px, size};
 
-use crate::app::Shell;
+use crate::{app::Shell, system::tray::Tray, types::Command};
+
+/// Opens the window on the existing `Shell`, so closing and reopening keeps all state.
+fn open_main_window(shell: Entity<Shell>, cx: &mut App) {
+    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..Default::default()
+    };
+    cx.open_window(options, move |_, _| shell).detach_and_log_err(cx);
+    cx.activate(true);
+}
+
+fn show_window(shell: &Entity<Shell>, cx: &mut App) {
+    match cx.windows().first().copied() {
+        Some(window) => {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
+        None => open_main_window(shell.clone(), cx),
+    }
+}
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..Default::default()
-        };
-        cx.open_window(options, |_, cx| {
-            cx.new(|cx| {
-                // Do not leave the renderer running after the window closes.
-                cx.on_app_quit(|this: &mut Shell, _| {
-                    this.stop();
-                    async {}
-                })
-                .detach();
+    let (commands, receiver) = async_channel::unbounded::<Command>();
+    // Started before the window, so we know whether closing the window may keep the app alive.
+    let tray = Tray::start(commands);
+    let in_tray = tray.is_some();
+    // `--background` starts in the tray without a window (for autostart).
+    let start_hidden = in_tray && std::env::args().any(|arg| arg == "--background");
+    let quit_mode = if in_tray { QuitMode::Explicit } else { QuitMode::Default };
 
-                // Once a second, let the running playlist move on when its time is up.
-                cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(Duration::from_secs(1)).await;
-                        if this.update(cx, |shell, cx| shell.tick(cx)).is_err() {
-                            break;
-                        }
-                    }
-                })
-                .detach();
-
-                Shell::new(cx)
+    gpui_platform::application().with_quit_mode(quit_mode).run(move |cx: &mut App| {
+        let shell = cx.new(|cx| {
+            // Do not leave the renderer running after the app quits.
+            cx.on_app_quit(|this: &mut Shell, _| {
+                this.stop();
+                async {}
             })
+            .detach();
+
+            // Once a second: update the tray and let the running playlist move on.
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    if this.update(cx, |shell, cx| shell.tick(cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+
+            Shell::new(cx, tray)
+        });
+
+        // Closing the last window quits, unless the tray keeps the app running.
+        let observed = shell.clone();
+        cx.on_window_closed(move |cx, _| {
+            let keep_running = in_tray && observed.read(cx).settings.run_in_background;
+            if cx.windows().is_empty() && !keep_running {
+                cx.quit();
+            }
         })
-        .expect("failed to open the window");
-        cx.activate(true);
+        .detach();
+
+        // Commands from the tray menu.
+        let handler = shell.clone();
+        cx.spawn(async move |cx| {
+            while let Ok(command) = receiver.recv().await {
+                cx.update(|cx| match command {
+                    Command::Quit => cx.quit(),
+                    Command::ShowWindow => show_window(&handler, cx),
+                    other => handler.update(cx, |shell, cx| shell.run_command(other, cx)),
+                });
+            }
+        })
+        .detach();
+
+        if !start_hidden {
+            open_main_window(shell, cx);
+        }
     });
 }

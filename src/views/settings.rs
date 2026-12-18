@@ -68,13 +68,22 @@ impl Shell {
         let s = self.settings.clone();
         let scalings: Vec<_> = Scaling::ALL.iter().map(|&m| (m.label(), m)).collect();
 
-        let general = section(
-            "General",
-            vec![
-                self.toggle("Pause on fullscreen apps", s.pause_on_fullscreen, |s| &mut s.pause_on_fullscreen, cx),
-                self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx),
-            ],
-        );
+        let mut general_rows = vec![
+            self.toggle("Pause on fullscreen apps", s.pause_on_fullscreen, |s| &mut s.pause_on_fullscreen, cx),
+            self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx),
+            self.toggle(
+                "Keep running in the tray when the window closes",
+                s.run_in_background,
+                |s| &mut s.run_in_background,
+                cx,
+            ),
+        ];
+        if self.tray.is_none() {
+            general_rows.push(div().text_color(rgb(theme::MUTED)).child(
+                "No system tray found (it needs a StatusNotifier host), so closing the window quits the app.",
+            ));
+        }
+        let general = section("General", general_rows);
         let audio = section(
             "Audio",
             vec![

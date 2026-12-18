@@ -1,5 +1,6 @@
 //! Plain data types shared across the app. Add new structs and enums here.
 
+mod command;
 mod display;
 mod filter;
 mod page;
@@ -8,6 +9,7 @@ mod settings;
 mod wallpaper;
 mod workshop;
 
+pub use command::Command;
 pub use display::Display;
 pub use filter::KindFilter;
 pub use page::Page;

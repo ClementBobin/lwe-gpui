@@ -21,7 +21,7 @@ src/
   backend.rs      starts/stops linux-wallpaperengine
   config.rs       JSON files in ~/.config/lwe-gpui (settings, playlists)
   types/          data types: Wallpaper, Page, KindFilter, Settings, Display, Playlist
-  system/         monitors (wlr-randr, then xrandr) and the Steam Workshop (HTTP, steamcmd)
+  system/         monitors, the system tray, and the Steam Workshop (HTTP, steamcmd)
   ui/             reusable pieces: button, artwork, heading/fact
   views/          sidebar, installed (grid), details, displays, settings, playlists, playlist_editor, workshop, status_bar
 ```
@@ -54,3 +54,17 @@ On a distro other than NixOS, the GPU driver may not be found from the Nix shell
 - **Optional**: set `"steam_user"` in `settings.json` to get a "Download with steamcmd" button. The account
   must own Wallpaper Engine and have logged in with `steamcmd +login <user>` once (no password prompt here).
   Files go to `~/.local/share/lwe-gpui/workshop`, which Installed also reads.
+
+## Tray
+
+Closing the window keeps the app (and the wallpaper) running in the system tray.
+Right-click the tray icon:
+
+- **Open Wallpaper Engine** (left click does the same)
+- **Playlists**: hover to open a second menu and pick the playlist to start
+- **Previous / Next wallpaper** (while a playlist rotates), **Stop**
+- **Quit**: exits the app and stops the wallpaper
+
+Turn this off with "Keep running in the tray" in Settings. `lwe-gpui --background` starts
+in the tray without a window. The tray needs a StatusNotifier host: KDE, XFCE and most
+panels have one; GNOME needs the AppIndicator extension. Without one, closing the window quits.

@@ -2,15 +2,21 @@
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use gpui::{Context, FocusHandle, IntoElement, Render, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Context, FocusHandle, IntoElement, Render, SharedString, Window, div, prelude::*, rgb};
 
 use crate::{
     backend::Backend,
     config, library,
-    system::{displays, workshop},
+    system::{
+        displays,
+        tray::{Tray, TrayState},
+        workshop,
+    },
     theme,
-    types::{Display, KindFilter, Page, Playlist, PlaylistDraft, Running, Settings, Wallpaper, WorkshopState},
-    ui::heading,
+    types::{
+        Command, Display, KindFilter, Page, Playlist, PlaylistDraft, Running, Settings, Wallpaper,
+        WorkshopState,
+    },
 };
 
 pub struct Shell {
@@ -32,6 +38,10 @@ pub struct Shell {
     pub(crate) playlists: Vec<Playlist>,
     pub(crate) draft: Option<PlaylistDraft>,
     pub(crate) running: Option<Running>,
+    /// Wallpapers played before the current one in this playlist run, for Previous.
+    pub(crate) history: Vec<usize>,
+    /// `None` when the desktop has no system tray.
+    pub(crate) tray: Option<Tray>,
     pub(crate) workshop: WorkshopState,
     /// Focus of the playlist name field and of the Workshop search field.
     pub(crate) name_focus: FocusHandle,
@@ -40,14 +50,27 @@ pub struct Shell {
     pub(crate) status: SharedString,
 }
 
+/// Which way to move in a rotating playlist.
+#[derive(Clone, Copy)]
+pub enum Step {
+    Next,
+    Previous,
+}
+
 /// A cheap pseudo-random number below `n` (`n` > 0), good enough to shuffle wallpapers.
 fn random_below(n: usize) -> usize {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     nanos as usize % n
 }
 
+/// Picks a random item, avoiding the one that is playing when possible.
+fn pick_other(items: &[usize], current: Option<usize>) -> usize {
+    let pick = random_below(items.len());
+    if Some(items[pick]) == current { items[(pick + 1) % items.len()] } else { items[pick] }
+}
+
 impl Shell {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>, tray: Option<Tray>) -> Self {
         let (library, real) = library::load();
         let (displays, displays_real) = displays::detect();
         Self {
@@ -65,6 +88,8 @@ impl Shell {
             playlists: config::load("playlists.json"),
             draft: None,
             running: None,
+            history: Vec::new(),
+            tray,
             workshop: WorkshopState::default(),
             name_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
@@ -188,6 +213,7 @@ impl Shell {
         self.active = None;
         self.active_display = None;
         self.running = None;
+        self.history.clear();
         self.status = "No active wallpaper".into();
     }
 
@@ -244,30 +270,76 @@ impl Shell {
         }
     }
 
-    /// Called once a second: moves to the next wallpaper when the interval is over.
-    pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
-        let Some(run) = self.running.take() else { return };
+    /// Moves a rotating playlist to the next or previous wallpaper.
+    pub(crate) fn step_playlist(&mut self, step: Step) {
+        let Some(run) = self.running else { return };
         let Some(playlist) = self.playlists.get(run.playlist).cloned() else { return };
-        if run.since.elapsed().as_secs() < u64::from(playlist.interval_secs) {
-            self.running = Some(run);
-            return;
-        }
         let items = self.playlist_items(&playlist);
         if items.len() < 2 {
             self.running = Some(Running { since: Instant::now(), ..run });
             return;
         }
-        let next = if playlist.random {
-            let pick = random_below(items.len());
-            if Some(items[pick]) == self.active { items[(pick + 1) % items.len()] } else { items[pick] }
-        } else {
-            let position = items.iter().position(|&i| Some(i) == self.active);
-            items[position.map_or(0, |p| p + 1) % items.len()]
+        // `apply` ends the playlist and clears the history, so work on a copy.
+        let mut history = std::mem::take(&mut self.history);
+        let position = items.iter().position(|&i| Some(i) == self.active);
+        let next = match step {
+            Step::Next => {
+                history.extend(self.active);
+                if playlist.random {
+                    pick_other(&items, self.active)
+                } else {
+                    items[position.map_or(0, |p| p + 1) % items.len()]
+                }
+            }
+            Step::Previous => match history.pop().filter(|i| items.contains(i)) {
+                Some(previous) => previous,
+                None if playlist.random => pick_other(&items, self.active),
+                None => items[position.map_or(0, |p| p + items.len() - 1) % items.len()],
+            },
         };
         self.apply(next);
         if self.active == Some(next) {
+            history.drain(..history.len().saturating_sub(50));
+            self.history = history;
             self.running = Some(Running { since: Instant::now(), ..run });
         }
+    }
+
+    /// Called once a second: updates the tray and moves on when the interval is over.
+    pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
+        self.sync_tray();
+        let Some(run) = self.running else { return };
+        let Some(playlist) = self.playlists.get(run.playlist) else { return };
+        if run.since.elapsed().as_secs() < u64::from(playlist.interval_secs) {
+            return;
+        }
+        self.step_playlist(Step::Next);
+        cx.notify();
+    }
+
+    /// Pushes the current state to the tray menu (only sent when it changed).
+    pub(crate) fn sync_tray(&mut self) {
+        let state = TrayState {
+            playlists: self.playlists.iter().map(|p| p.name.clone()).collect(),
+            running: self.running.map(|run| run.playlist),
+            now_playing: self.active.map(|i| self.library[i].title.clone()),
+            can_step: self.running.is_some(),
+        };
+        if let Some(tray) = self.tray.as_mut() {
+            tray.sync(state);
+        }
+    }
+
+    /// Runs a tray command. `ShowWindow` and `Quit` are handled by `main`.
+    pub(crate) fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
+        match command {
+            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i),
+            Command::Stop => self.stop(),
+            Command::Next => self.step_playlist(Step::Next),
+            Command::Previous => self.step_playlist(Step::Previous),
+            _ => {}
+        }
+        self.sync_tray();
         cx.notify();
     }
 
@@ -322,10 +394,6 @@ impl Render for Shell {
             Page::Playlists => self.playlists_page(window, cx),
             Page::Displays => self.displays_page(cx).into_any_element(),
             Page::Settings => self.settings_page(cx).into_any_element(),
-            other => div()
-                .p(px(theme::GAP))
-                .child(heading(other.label(), "Not in this prototype yet"))
-                .into_any_element(),
         };
         let details = self
             .selected

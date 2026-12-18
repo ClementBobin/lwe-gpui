@@ -47,7 +47,7 @@ impl Shell {
             }))
     }
 
-    fn workshop_details(&self, index: usize, cx: &mut Context<Self>) -> Div {
+    fn workshop_details(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let item = self.workshop.items[index].clone();
         let installed = self.library.iter().any(|w| w.key() == item.id);
         let downloading = self.workshop.downloading.as_deref() == Some(item.id.as_str());

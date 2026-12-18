@@ -1,5 +1,5 @@
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, KeyDownEvent, Stateful, Window, div, hsla, prelude::*, px,
+    ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, div, hsla, prelude::*, px,
     rgb, uniform_list,
 };
 

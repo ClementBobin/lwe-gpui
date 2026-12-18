@@ -49,6 +49,8 @@ pub struct Settings {
     pub disable_parallax: bool,
     pub disable_particles: bool,
     pub show_status_bar: bool,
+    /// Keep the app alive in the system tray when the window is closed.
+    pub run_in_background: bool,
     /// Steam Web API key for browsing the Workshop. `STEAM_API_KEY` also works.
     pub steam_api_key: String,
     /// Steam account for `steamcmd` downloads (it must have logged in once already).
@@ -69,6 +71,7 @@ impl Default for Settings {
             disable_parallax: false,
             disable_particles: false,
             show_status_bar: true,
+            run_in_background: true,
             steam_api_key: String::new(),
             steam_user: String::new(),
         }
