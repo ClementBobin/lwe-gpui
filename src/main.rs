@@ -12,6 +12,7 @@
 //! - `theme`    colors and sizes
 
 mod app;
+mod assets;
 mod backend;
 mod config;
 mod library;
@@ -23,15 +24,18 @@ mod views;
 
 use std::time::Duration;
 
-use gpui::{App, Bounds, Entity, QuitMode, TaskExt, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{
+    App, Bounds, Entity, QuitMode, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+};
 
-use crate::{app::Shell, system::tray::Tray, types::Command};
+use crate::{app::Shell, assets::Assets, system::tray::Tray, types::Command};
 
 /// Opens the window on the existing `Shell`, so closing and reopening keeps all state.
 fn open_main_window(shell: Entity<Shell>, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions { title: Some("Linux Wallpaper Engine".into()), ..Default::default() }),
         ..Default::default()
     };
     cx.open_window(options, move |_, _| shell).detach_and_log_err(cx);
@@ -56,7 +60,7 @@ fn main() {
     let start_hidden = in_tray && std::env::args().any(|arg| arg == "--background");
     let quit_mode = if in_tray { QuitMode::Explicit } else { QuitMode::Default };
 
-    gpui_platform::application().with_quit_mode(quit_mode).run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(Assets).with_quit_mode(quit_mode).run(move |cx: &mut App| {
         let shell = cx.new(|cx| {
             // Do not leave the renderer running after the app quits.
             cx.on_app_quit(|this: &mut Shell, _| {

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config;
+use crate::{config, types::AudioOverride};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -88,19 +88,25 @@ impl Settings {
     }
 
     /// Command line options for linux-wallpaperengine. Check them with `--help`.
-    pub fn renderer_args(&self) -> Vec<String> {
+    ///
+    /// `audio` replaces the global audio settings for one wallpaper. `silent` forces silence
+    /// whatever the settings say (used when the same wallpaper already plays sound on another monitor).
+    pub fn renderer_args(&self, audio: &AudioOverride, silent: bool) -> Vec<String> {
+        let volume = audio.volume.unwrap_or(self.volume);
+        let muted = silent || audio.muted.unwrap_or(self.mute_audio);
+        let reactive = audio.reactive.unwrap_or(self.audio_reactive);
         let mut args = vec![
             "--fps".to_string(),
             self.fps.to_string(),
             "--scaling".to_string(),
             self.scaling.flag().to_string(),
             "--volume".to_string(),
-            self.volume.to_string(),
+            volume.to_string(),
         ];
         let flags = [
-            (self.mute_audio, "--silent"),
+            (muted, "--silent"),
             (self.keep_playing_with_other_audio, "--noautomute"),
-            (!self.audio_reactive, "--no-audio-processing"),
+            (!reactive, "--no-audio-processing"),
             (!self.pause_on_fullscreen, "--no-fullscreen-pause"),
             (self.disable_mouse, "--disable-mouse"),
             (self.disable_parallax, "--disable-parallax"),

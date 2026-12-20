@@ -12,6 +12,7 @@ impl Page {
     pub const ALL: [Page; 5] =
         [Page::Installed, Page::Workshop, Page::Playlists, Page::Displays, Page::Settings];
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Page::Installed => "Installed",
@@ -19,6 +20,17 @@ impl Page {
             Page::Playlists => "Playlists",
             Page::Displays => "Displays",
             Page::Settings => "Settings",
+        }
+    }
+
+    /// Name of the sidebar icon (see `assets.rs`).
+    pub fn icon(self) -> &'static str {
+        match self {
+            Page::Installed => "download",
+            Page::Workshop => "compass",
+            Page::Playlists => "list",
+            Page::Displays => "monitor",
+            Page::Settings => "settings",
         }
     }
 }

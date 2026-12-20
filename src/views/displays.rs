@@ -25,9 +25,9 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(i, display)| {
-                let picture = match (self.active_display == Some(i), self.active) {
-                    (true, Some(wallpaper)) => artwork(&self.library[wallpaper], wallpaper),
-                    _ => div().size_full().bg(rgb(theme::RAISED)).into_any_element(),
+                let picture = match self.wallpaper_on(&display.name) {
+                    Some(wallpaper) => artwork(&self.library[wallpaper], wallpaper),
+                    None => div().size_full().bg(rgb(theme::RAISED)).into_any_element(),
                 };
                 div()
                     .id(("monitor", i))
@@ -54,7 +54,7 @@ impl Shell {
                             .child(display.name.clone()),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.target = i;
+                        this.set_target(i);
                         cx.notify();
                     }))
             })
@@ -71,7 +71,7 @@ impl Shell {
         let source = if self.displays_real {
             "Click a monitor to choose where Apply puts the wallpaper."
         } else {
-            "No monitors detected (needs wlr-randr or xrandr). Showing a placeholder; Apply is simulated."
+            "No monitors detected (needs a Wayland compositor with xdg-output, or an X server with RandR). Showing a placeholder; Apply is simulated."
         };
 
         let rows: Vec<Div> = self
@@ -79,9 +79,9 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(i, display)| {
-                let running = match (self.active_display == Some(i), self.active) {
-                    (true, Some(wallpaper)) => self.library[wallpaper].title.clone(),
-                    _ => "No wallpaper".to_string(),
+                let running = match self.wallpaper_on(&display.name) {
+                    Some(wallpaper) => self.library[wallpaper].title.clone(),
+                    None => "No wallpaper".to_string(),
                 };
                 div()
                     .flex()
@@ -104,7 +104,7 @@ impl Shell {
                     .child(
                         button(("target", i), if self.target == i { "Target" } else { "Use as target" }, self.target == i)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.target = i;
+                                this.set_target(i);
                                 cx.notify();
                             })),
                     )
@@ -118,7 +118,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_4()
-            .p(px(theme::GAP))
+            .p(px(theme::PAGE_PAD))
             .child(
                 div()
                     .flex()

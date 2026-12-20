@@ -3,7 +3,7 @@ use gpui::{AnyElement, ClickEvent, Context, Div, Stateful, Window, div, prelude:
 use crate::{
     app::Shell,
     theme,
-    ui::{artwork, button, heading},
+    ui::{artwork, danger_button, heading, icon, icon_button, primary_button},
 };
 
 impl Shell {
@@ -21,17 +21,20 @@ impl Shell {
         let items = self.playlist_items(playlist);
         let running = self.running.is_some_and(|run| run.playlist == index);
         let order = if playlist.random { "random" } else { "in order" };
-        let meta = format!(
-            "{} wallpapers, every {}, {order}",
-            items.len(),
-            playlist.interval_label()
-        );
+        let meta = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_color(rgb(theme::MUTED))
+            .child(div().flex().items_center().gap_1().child(icon("images", 13., theme::MUTED)).child(items.len().to_string()))
+            .child(div().flex().items_center().gap_1().child(icon("clock", 13., theme::MUTED)).child(playlist.interval_label()))
+            .child(div().flex().items_center().gap_1().child(icon("shuffle", 13., theme::MUTED)).child(order));
 
         let thumbnails = items.iter().take(8).map(|&i| {
             div()
-                .size(px(64.))
+                .size(px(120.))
                 .flex_none()
-                .rounded_md()
+                .rounded_lg()
                 .overflow_hidden()
                 .child(artwork(&self.library[i], i))
         });
@@ -39,12 +42,13 @@ impl Shell {
         div()
             .flex()
             .flex_col()
+            .flex_none()
             .gap_3()
             .p_4()
-            .rounded_lg()
+            .rounded_xl()
             .bg(rgb(theme::CARD))
             .border_1()
-            .border_color(rgb(if running { theme::FG } else { theme::LINE }))
+            .border_color(rgb(if running { theme::ACCENT } else { theme::LINE }))
             .child(
                 div()
                     .flex()
@@ -55,30 +59,34 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .child(div().text_lg().child(playlist.name.clone()))
-                            .child(div().text_color(rgb(theme::MUTED)).child(meta)),
+                            .child(meta),
                     )
                     .child(
                         div()
                             .flex()
                             .gap_2()
                             .child(
-                                button(("play", index), if running { "Stop" } else { "Play" }, true)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        if running {
-                                            this.stop();
-                                        } else {
-                                            this.start_playlist(index);
-                                        }
-                                        cx.notify();
-                                    })),
+                                if running {
+                                    danger_button(("play", index), Some("square"), "Stop")
+                                } else {
+                                    primary_button(("play", index), Some("monitor"), "Apply")
+                                }
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    if running {
+                                        this.stop();
+                                    } else {
+                                        this.start_playlist(index);
+                                    }
+                                    cx.notify();
+                                })),
                             )
-                            .child(button(("edit", index), "Edit", false).on_click(cx.listener(
+                            .child(icon_button(("edit", index), "pencil").on_click(cx.listener(
                                 move |this, _: &ClickEvent, _, cx| {
                                     this.edit_playlist(index);
                                     cx.notify();
                                 },
                             )))
-                            .child(button(("delete", index), "Delete", false).on_click(cx.listener(
+                            .child(icon_button(("delete", index), "trash").on_click(cx.listener(
                                 move |this, _: &ClickEvent, _, cx| {
                                     this.delete_playlist(index);
                                     cx.notify();
@@ -104,14 +112,14 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_4()
-            .p(px(theme::GAP))
+            .p(px(theme::PAGE_PAD))
             .child(
                 div()
                     .flex()
                     .justify_between()
                     .items_center()
                     .child(heading("Playlists", "Rotate wallpapers on a timer"))
-                    .child(button("new-playlist", "New playlist", true).on_click(cx.listener(
+                    .child(primary_button("new-playlist", Some("plus"), "New playlist").on_click(cx.listener(
                         |this, _: &ClickEvent, window, cx| {
                             this.new_playlist();
                             let focus = this.name_focus.clone();

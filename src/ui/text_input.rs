@@ -1,6 +1,6 @@
 use gpui::{Div, FocusHandle, KeyDownEvent, Stateful, Window, div, prelude::*, px, rgb};
 
-use crate::theme;
+use crate::{theme, ui::icon};
 
 /// Applies a key press to a single-line text. Returns true when the text changed.
 /// Handles typing and backspace only (no cursor movement, selection, paste or IME).
@@ -48,6 +48,41 @@ pub fn text_field(
         .border_1()
         .border_color(rgb(if focused { theme::FG } else { theme::LINE }))
         .cursor_text()
+        .child(shown)
+        .on_click(move |_, window, cx| window.focus(&click_focus, cx))
+}
+
+/// Like `text_field`, but rounded, taller and with a magnifier. Used for the search boxes.
+pub fn search_field(
+    id: &'static str,
+    focus: &FocusHandle,
+    text: &str,
+    placeholder: &'static str,
+    width: f32,
+    window: &Window,
+) -> Stateful<Div> {
+    let focused = focus.is_focused(window);
+    let click_focus = focus.clone();
+    let shown = if text.is_empty() && !focused {
+        div().text_color(rgb(theme::MUTED)).child(placeholder)
+    } else {
+        div().child(format!("{text}{}", if focused { "|" } else { "" }))
+    };
+    div()
+        .id(id)
+        .track_focus(focus)
+        .w(px(width))
+        .h(px(40.))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .rounded_xl()
+        .bg(rgb(theme::CARD))
+        .border_1()
+        .border_color(rgb(if focused { theme::ACCENT } else { theme::LINE }))
+        .cursor_text()
+        .child(icon("search", 15., theme::MUTED))
         .child(shown)
         .on_click(move |_, window, cx| window.focus(&click_focus, cx))
 }

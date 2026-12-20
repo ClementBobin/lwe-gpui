@@ -15,12 +15,38 @@ impl Shell {
         field: fn(&mut Settings) -> &mut bool,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.toggle_with(label, on, field, false, cx)
+    }
+
+    /// A toggle that restarts the running renderers right away (audio settings).
+    fn live_toggle(
+        &self,
+        label: &'static str,
+        on: bool,
+        field: fn(&mut Settings) -> &mut bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.toggle_with(label, on, field, true, cx)
+    }
+
+    fn toggle_with(
+        &self,
+        label: &'static str,
+        on: bool,
+        field: fn(&mut Settings) -> &mut bool,
+        live: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         row(
             label,
             switch(label, on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 let value = field(&mut this.settings);
                 *value = !*value;
-                this.save_settings();
+                if live {
+                    this.commit_audio();
+                } else {
+                    this.save_settings();
+                }
                 cx.notify();
             })),
         )
@@ -46,22 +72,13 @@ impl Shell {
         }))
     }
 
-    fn volume_stepper(&self, cx: &mut Context<Self>) -> Div {
-        let step = |id: &'static str, label: &'static str, delta: i16, cx: &mut Context<Self>| {
-            button(id, label, false).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                let volume = (this.settings.volume as i16 + delta).clamp(0, 100);
-                this.settings.volume = volume as u8;
-                this.save_settings();
-                cx.notify();
-            }))
-        };
+    fn volume_control(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .items_center()
-            .gap_2()
-            .child(step("volume-down", "-", -10, cx))
-            .child(div().w(px(44.)).flex().justify_center().child(format!("{}%", self.settings.volume)))
-            .child(step("volume-up", "+", 10, cx))
+            .gap_3()
+            .child(self.volume_slider("settings-volume", self.settings.volume, 200., |this, value| this.settings.volume = value, cx))
+            .child(div().w(px(44.)).text_right().child(format!("{}%", self.settings.volume)))
     }
 
     pub(crate) fn settings_page(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -87,15 +104,15 @@ impl Shell {
         let audio = section(
             "Audio",
             vec![
-                row("Volume", self.volume_stepper(cx)),
-                self.toggle("Mute audio", s.mute_audio, |s| &mut s.mute_audio, cx),
-                self.toggle(
+                row("Volume", self.volume_control(cx)),
+                self.live_toggle("Mute audio", s.mute_audio, |s| &mut s.mute_audio, cx),
+                self.live_toggle(
                     "Keep playing when other apps play audio",
                     s.keep_playing_with_other_audio,
                     |s| &mut s.keep_playing_with_other_audio,
                     cx,
                 ),
-                self.toggle("Audio reactive effects", s.audio_reactive, |s| &mut s.audio_reactive, cx),
+                self.live_toggle("Audio reactive effects", s.audio_reactive, |s| &mut s.audio_reactive, cx),
             ],
         );
         let display = section(
@@ -119,8 +136,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_4()
-            .p(px(theme::GAP))
-            .child(heading("Settings", "Saved automatically. Renderer options apply the next time you press Apply."))
+            .p(px(theme::PAGE_PAD))
+            .child(heading("Settings", "Saved automatically. Audio changes apply right away; other renderer options apply the next time you press Apply."))
             .child(general)
             .child(audio)
             .child(display)

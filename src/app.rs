@@ -1,8 +1,14 @@
 //! The root view and the state shared by every screen.
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
 
-use gpui::{Context, FocusHandle, IntoElement, Render, SharedString, Window, div, prelude::*, rgb};
+use gpui::{
+    Context, FocusHandle, IntoElement, Render, SharedString, Window, div, linear_color_stop, linear_gradient,
+    prelude::*, rgb,
+};
 
 use crate::{
     backend::Backend,
@@ -14,7 +20,7 @@ use crate::{
     },
     theme,
     types::{
-        Command, Display, KindFilter, Page, Playlist, PlaylistDraft, Running, Settings, Wallpaper,
+        AudioOverride, Command, Display, KindFilter, Page, Playlist, PlaylistDraft, Running, Settings, Wallpaper,
         WorkshopState,
     },
 };
@@ -26,7 +32,16 @@ pub struct Shell {
     pub(crate) page: Page,
     pub(crate) filter: KindFilter,
     pub(crate) selected: Option<usize>,
-    /// Wallpaper currently applied, and the monitor it is on.
+    /// Search text and sort direction of the Installed screen.
+    pub(crate) library_query: String,
+    pub(crate) sort_desc: bool,
+    /// Whether the renderer log window is open.
+    pub(crate) show_logs: bool,
+    /// Which wallpaper (library position) each monitor shows, by monitor name.
+    pub(crate) screens: Vec<(String, usize)>,
+    /// Audio settings that replace the global ones, by wallpaper key.
+    pub(crate) overrides: HashMap<String, AudioOverride>,
+    /// Wallpaper on the target monitor, and that monitor. Kept in sync by `refresh_active`.
     pub(crate) active: Option<usize>,
     pub(crate) active_display: Option<usize>,
     pub(crate) settings: Settings,
@@ -79,6 +94,11 @@ impl Shell {
             page: Page::Installed,
             filter: KindFilter::All,
             selected: None,
+            library_query: String::new(),
+            sort_desc: false,
+            show_logs: false,
+            screens: Vec::new(),
+            overrides: config::load("overrides.json"),
             active: None,
             active_display: None,
             settings: Settings::load(),
@@ -200,49 +220,129 @@ impl Shell {
         self.displays = displays;
         self.displays_real = real;
         self.target = self.target.min(self.displays.len() - 1);
-        self.active_display = self.active_display.filter(|&i| i < self.displays.len());
+        let known: Vec<&str> = self.displays.iter().map(|d| d.name.as_str()).collect();
+        self.screens.retain(|(screen, _)| known.contains(&screen.as_str()));
+        self.sync_renderers();
     }
 
     pub(crate) fn target_name(&self) -> String {
         self.displays[self.target.min(self.displays.len() - 1)].name.clone()
     }
 
-    /// Stops the renderer. This also ends any running playlist.
+    pub(crate) fn set_target(&mut self, index: usize) {
+        self.target = index.min(self.displays.len() - 1);
+        self.refresh_active();
+    }
+
+    /// The wallpaper (library position) shown on the monitor called `name`.
+    pub(crate) fn wallpaper_on(&self, name: &str) -> Option<usize> {
+        self.screens.iter().find(|(screen, _)| screen == name).map(|&(_, wallpaper)| wallpaper)
+    }
+
+    /// Recomputes `active` and `active_display` from what the target monitor shows.
+    fn refresh_active(&mut self) {
+        let name = self.target_name();
+        self.active = self.screens.iter().find(|(screen, _)| *screen == name).map(|&(_, wallpaper)| wallpaper);
+        self.active_display = self.active.map(|_| self.target);
+    }
+
+    /// What each monitor should play: `(monitor, wallpaper, silent)`. See `audio::plan`.
+    pub(crate) fn audio_plan(&self) -> Vec<(String, usize, bool)> {
+        crate::types::audio_plan(&self.displays, &self.screens)
+    }
+
+    /// Starts, restarts or stops the renderers so they match `screens` and the current
+    /// settings. Cheap when nothing changed, so call it after any change that affects playback.
+    pub(crate) fn sync_renderers(&mut self) {
+        let plan = self.audio_plan();
+        if self.displays_real {
+            let mut failed: Vec<String> = Vec::new();
+            for (screen, wallpaper, silent) in &plan {
+                let Some(dir) = self.library[*wallpaper].dir.clone() else { continue };
+                let audio = self.overrides.get(&self.library[*wallpaper].key()).cloned().unwrap_or_default();
+                let args = self.settings.renderer_args(&audio, *silent);
+                if let Err(error) = self.backend.ensure(screen, &dir, &args) {
+                    self.status = format!("Could not start linux-wallpaperengine: {error}").into();
+                    failed.push(screen.clone());
+                }
+            }
+            self.screens.retain(|(screen, _)| !failed.contains(screen));
+            let running: Vec<String> = plan.into_iter().map(|(screen, _, _)| screen).filter(|s| !failed.contains(s)).collect();
+            self.backend.retain(&running);
+        }
+        self.refresh_active();
+    }
+
+    /// Saves audio settings and applies them to what is playing right now.
+    pub(crate) fn commit_audio(&mut self) {
+        self.save_settings();
+        config::save("overrides.json", &self.overrides);
+        self.sync_renderers();
+    }
+
+    /// Changes one wallpaper's audio override; an override that ends up empty is removed.
+    pub(crate) fn set_override(&mut self, key: &str, change: impl FnOnce(&mut AudioOverride)) {
+        let entry = self.overrides.entry(key.to_string()).or_default();
+        change(entry);
+        if entry.is_empty() {
+            self.overrides.remove(key);
+        }
+    }
+
+    /// Stops every monitor. This also ends any running playlist.
     pub fn stop(&mut self) {
-        self.backend.stop();
-        self.active = None;
-        self.active_display = None;
+        self.screens.clear();
+        self.sync_renderers();
+        self.backend.retain(&[]);
         self.running = None;
         self.history.clear();
         self.status = "No active wallpaper".into();
     }
 
+    /// Stops one monitor and leaves the others playing.
+    pub(crate) fn stop_screen(&mut self, name: &str) {
+        self.screens.retain(|(screen, _)| screen != name);
+        if name == self.target_name() {
+            self.running = None;
+            self.history.clear();
+        }
+        self.sync_renderers();
+        self.status = if self.screens.is_empty() {
+            "No active wallpaper".into()
+        } else {
+            format!("Stopped {name}").into()
+        };
+    }
+
     /// Applies a wallpaper to the target monitor. Simulated when the monitors or the
     /// wallpaper are not real (placeholders).
     pub fn apply(&mut self, index: usize) {
-        self.stop();
-        let target = self.target.min(self.displays.len() - 1);
-        let screen = self.displays[target].name.clone();
-        let title = self.library[index].title.clone();
+        let target = self.target_name();
+        self.assign(vec![target], index);
+    }
 
-        match (self.displays_real, self.library[index].dir.clone()) {
-            (true, Some(dir)) => {
-                match self.backend.start(&screen, &dir, &self.settings.renderer_args()) {
-                    Ok(()) => {
-                        self.active = Some(index);
-                        self.active_display = Some(target);
-                        self.status = format!("{screen}: {title}").into();
-                    }
-                    Err(error) => {
-                        self.status = format!("Could not start linux-wallpaperengine: {error}").into();
-                    }
-                }
-            }
-            _ => {
-                self.active = Some(index);
-                self.active_display = Some(target);
-                self.status = format!("Simulated on {screen}: {title}").into();
-            }
+    /// Applies a wallpaper to every monitor. Only one of them plays its sound.
+    pub fn apply_all(&mut self, index: usize) {
+        let all = self.displays.iter().map(|display| display.name.clone()).collect();
+        self.assign(all, index);
+    }
+
+    fn assign(&mut self, names: Vec<String>, index: usize) {
+        self.running = None;
+        self.history.clear();
+        for name in &names {
+            self.screens.retain(|(screen, _)| screen != name);
+            self.screens.push((name.clone(), index));
+        }
+        let title = self.library[index].title.clone();
+        let simulated = !self.displays_real || self.library[index].dir.is_none();
+        let place = if names.len() == 1 { names[0].clone() } else { format!("{} monitors", names.len()) };
+        self.status = if simulated { format!("Simulated on {place}: {title}") } else { format!("{place}: {title}") }.into();
+        let status = self.status.clone();
+        self.sync_renderers();
+        // `sync_renderers` replaces the status only when something failed to start.
+        if !self.status.starts_with("Could not start") {
+            self.status = status;
         }
     }
 
@@ -308,6 +408,9 @@ impl Shell {
     /// Called once a second: updates the tray and moves on when the interval is over.
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.sync_tray();
+        if self.show_logs {
+            cx.notify();
+        }
         let Some(run) = self.running else { return };
         let Some(playlist) = self.playlists.get(run.playlist) else { return };
         if run.since.elapsed().as_secs() < u64::from(playlist.interval_secs) {
@@ -399,13 +502,19 @@ impl Render for Shell {
             .selected
             .filter(|_| self.page == Page::Installed)
             .map(|index| self.details(index, cx));
-        let status_bar = self.settings.show_status_bar.then(|| self.status_bar());
+        let status_bar = self.settings.show_status_bar.then(|| self.status_bar(cx));
+        let logs = self.show_logs.then(|| self.logs_modal(cx));
 
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
-            .bg(rgb(theme::BG))
+            .bg(linear_gradient(
+                160.,
+                linear_color_stop(rgb(0x12232f), 0.),
+                linear_color_stop(rgb(theme::BG), 0.55),
+            ))
             .text_color(rgb(theme::FG))
             .text_sm()
             .child(
@@ -418,5 +527,6 @@ impl Render for Shell {
                     .children(details),
             )
             .children(status_bar)
+            .children(logs)
     }
 }

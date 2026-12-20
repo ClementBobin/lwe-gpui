@@ -17,12 +17,13 @@ src/
   main.rs         window setup
   app.rs          Shell state, apply/stop, root view
   theme.rs        colors and sizes
+  assets.rs       embedded SVG icons (draw with ui::icon("name", size, color))
   library.rs      reads the Steam Workshop folder (placeholders if none)
   backend.rs      starts/stops linux-wallpaperengine
   config.rs       JSON files in ~/.config/lwe-gpui (settings, playlists)
   types/          data types: Wallpaper, Page, KindFilter, Settings, Display, Playlist
-  system/         monitors, the system tray, and the Steam Workshop (HTTP, steamcmd)
-  ui/             reusable pieces: button, artwork, heading/fact
+  system/         monitors (Wayland xdg-output, X11 RandR, CLI fallback), the system tray, and the Steam Workshop (HTTP, steamcmd)
+  ui/             reusable pieces: buttons, icons, artwork, search field, heading/fact
   views/          sidebar, installed (grid), details, displays, settings, playlists, playlist_editor, workshop, status_bar
 ```
 
@@ -34,6 +35,12 @@ declare it in `views/mod.rs`, and call it from `app.rs`.
 Apply starts `linux-wallpaperengine` (it must be on your PATH) on the monitor chosen
 in Displays, with the options from Settings. If monitors cannot be detected, or the
 wallpapers are placeholders, Apply is only simulated.
+
+Monitors are detected the same way the renderer sees them: through `wl_output` + `xdg-output`
+on Wayland and the RandR extension on X11 (no external tools needed), and only if both fail
+through `wlr-randr` / `xrandr`. The name passed to `--screen-root` is the connector name
+(`DP-2`, `HDMI-A-1`). Under a Wayland session the Wayland backend goes first, so XWayland
+names such as `XWAYLAND0` are never offered.
 
 Playlists rotate while the app is open (a timer ticks once a second); closing the app stops
 them. The name field handles typing and backspace only (no cursor movement or IME yet).
@@ -54,6 +61,21 @@ On a distro other than NixOS, the GPU driver may not be found from the Nix shell
 - **Optional**: set `"steam_user"` in `settings.json` to get a "Download with steamcmd" button. The account
   must own Wallpaper Engine and have logged in with `steamcmd +login <user>` once (no password prompt here).
   Files go to `~/.local/share/lwe-gpui/workshop`, which Installed also reads.
+
+## Audio
+
+Volume, mute and audio-reactive effects are set globally in Settings (and with the slider and
+speaker in the status bar), and can be overridden per wallpaper in the details panel. Overrides
+are saved in `~/.config/lwe-gpui/overrides.json`. Audio changes restart the affected renderers
+right away.
+
+Each monitor runs its own `linux-wallpaperengine` process. When several monitors show the same
+wallpaper, only one of them (the primary monitor first) plays sound, the others get `--silent`.
+
+## Debug logs
+
+The terminal icon in the status bar opens the renderer's command line and live output
+(stdout in white, stderr in amber), with Copy buttons. The last 3000 lines are kept.
 
 ## Tray
 

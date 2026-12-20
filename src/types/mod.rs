@@ -1,5 +1,6 @@
 //! Plain data types shared across the app. Add new structs and enums here.
 
+mod audio;
 mod command;
 mod display;
 mod filter;
@@ -9,6 +10,8 @@ mod settings;
 mod wallpaper;
 mod workshop;
 
+pub use audio::AudioOverride;
+pub(crate) use audio::plan as audio_plan;
 pub use command::Command;
 pub use display::Display;
 pub use filter::KindFilter;

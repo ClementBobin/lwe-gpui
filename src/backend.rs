@@ -1,35 +1,167 @@
-//! Runs the external `linux-wallpaperengine` renderer.
+//! Runs the external `linux-wallpaperengine` renderer, one process per monitor, and keeps
+//! their output for the log viewer.
 
 use std::{
-    io,
+    collections::HashMap,
+    io::{self, BufRead, BufReader},
     path::Path,
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+    thread,
 };
+
+/// Lines kept for the log viewer; the oldest are dropped.
+const MAX_LOG_LINES: usize = 3000;
+
+/// One line of renderer output.
+#[derive(Clone)]
+pub struct LogLine {
+    pub screen: String,
+    pub is_error: bool,
+    pub text: String,
+}
+
+struct Instance {
+    child: Child,
+    /// The full command line; a different one means the process must be restarted.
+    command: String,
+}
 
 #[derive(Default)]
 pub struct Backend {
-    child: Option<Child>,
+    instances: HashMap<String, Instance>,
+    logs: Arc<Mutex<Vec<LogLine>>>,
+}
+
+fn pump(stream: impl io::Read + Send + 'static, screen: String, is_error: bool, logs: Arc<Mutex<Vec<LogLine>>>) {
+    thread::spawn(move || {
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let Ok(mut logs) = logs.lock() else { return };
+            if logs.len() >= MAX_LOG_LINES {
+                logs.drain(..MAX_LOG_LINES / 10);
+            }
+            logs.push(LogLine { screen: screen.clone(), is_error, text: line });
+        }
+    });
 }
 
 impl Backend {
-    /// Starts the renderer on one monitor, replacing any running one.
-    pub fn start(&mut self, screen: &str, dir: &Path, options: &[String]) -> io::Result<()> {
-        self.stop();
-        self.child = Some(
-            Command::new("linux-wallpaperengine")
-                .args(["--screen-root", screen])
-                .args(options)
-                .arg("--bg")
-                .arg(dir)
-                .spawn()?,
+    /// Makes sure the renderer on `screen` runs exactly this wallpaper with these options.
+    /// Does nothing when it already does; restarts it when anything differs or it has exited.
+    pub fn ensure(&mut self, screen: &str, dir: &Path, options: &[String]) -> io::Result<()> {
+        let command = format!(
+            "linux-wallpaperengine --screen-root {screen} {} --bg {}",
+            options.join(" "),
+            dir.display()
         );
+        if let Some(instance) = self.instances.get_mut(screen) {
+            let alive = matches!(instance.child.try_wait(), Ok(None));
+            if alive && instance.command == command {
+                return Ok(());
+            }
+        }
+        self.stop_screen(screen);
+        if let Ok(mut logs) = self.logs.lock() {
+            logs.retain(|line| line.screen != screen);
+        }
+        let mut child = Command::new("linux-wallpaperengine")
+            .args(["--screen-root", screen])
+            .args(options)
+            .arg("--bg")
+            .arg(dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(stdout) = child.stdout.take() {
+            pump(stdout, screen.to_string(), false, self.logs.clone());
+        }
+        if let Some(stderr) = child.stderr.take() {
+            pump(stderr, screen.to_string(), true, self.logs.clone());
+        }
+        self.instances.insert(screen.to_string(), Instance { child, command });
         Ok(())
     }
 
-    pub fn stop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+    pub fn stop_screen(&mut self, screen: &str) {
+        if let Some(mut instance) = self.instances.remove(screen) {
+            let _ = instance.child.kill();
+            let _ = instance.child.wait();
         }
+    }
+
+    /// Stops every renderer whose monitor is not in `screens`.
+    pub fn retain(&mut self, screens: &[String]) {
+        let gone: Vec<String> = self.instances.keys().filter(|name| !screens.contains(name)).cloned().collect();
+        for name in gone {
+            self.stop_screen(&name);
+        }
+    }
+
+    /// The command line of the renderer on `screen` (empty when none was started).
+    pub fn command_for(&self, screen: &str) -> String {
+        self.instances.get(screen).map(|instance| instance.command.clone()).unwrap_or_default()
+    }
+
+    /// The output of the renderer on `screen`, oldest line first.
+    pub fn log_lines_for(&self, screen: &str) -> Vec<LogLine> {
+        self.logs
+            .lock()
+            .map(|logs| logs.iter().filter(|line| line.screen == screen).cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+
+    /// A fake renderer that records how it was started and then stays alive.
+    fn install_fake_renderer(dir: &Path) {
+        let script = dir.join("linux-wallpaperengine");
+        fs::write(&script, "#!/bin/sh\necho \"$@\" >> \"$FAKE_LOG\"\necho started\nsleep 30\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn ensure_restarts_only_when_the_command_changes() {
+        let dir = std::env::temp_dir().join(format!("lwe-fake-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        install_fake_renderer(&dir);
+        let log = dir.join("starts.log");
+        // Safe here: this is the only test that touches the environment.
+        unsafe {
+            std::env::set_var("PATH", format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()));
+            std::env::set_var("FAKE_LOG", &log);
+        }
+
+        let mut backend = Backend::default();
+        let wallpaper = Path::new("/tmp/wallpaper-1");
+        let loud = vec!["--volume".to_string(), "80".to_string()];
+        let silent = vec!["--volume".to_string(), "80".to_string(), "--silent".to_string()];
+        let starts = || fs::read_to_string(&log).map(|log| log.lines().count()).unwrap_or(0);
+        let settle = || std::thread::sleep(Duration::from_millis(300));
+
+        backend.ensure("DP-1", wallpaper, &loud).unwrap();
+        backend.ensure("HDMI-1", wallpaper, &silent).unwrap();
+        settle();
+        assert_eq!(starts(), 2, "one process per monitor");
+
+        backend.ensure("DP-1", wallpaper, &loud).unwrap();
+        backend.ensure("HDMI-1", wallpaper, &silent).unwrap();
+        settle();
+        assert_eq!(starts(), 2, "same command: nothing restarts");
+
+        backend.ensure("DP-1", wallpaper, &silent).unwrap();
+        settle();
+        assert_eq!(starts(), 3, "a changed option restarts only that monitor");
+        assert!(backend.command_for("DP-1").contains("--silent"));
+        assert_eq!(backend.log_lines_for("HDMI-1").len(), 1, "logs are kept per monitor");
+
+        backend.retain(&["HDMI-1".to_string()]);
+        assert!(backend.command_for("DP-1").is_empty(), "monitors not in the list are stopped");
+        assert!(!backend.command_for("HDMI-1").is_empty());
+        backend.retain(&[]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

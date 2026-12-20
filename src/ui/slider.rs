@@ -1,0 +1,58 @@
+use std::rc::Rc;
+
+use gpui::{
+    App, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Stateful, Window, div, prelude::*, px, rgb,
+};
+
+use crate::theme;
+
+/// A 0-100 slider in steps of 5. Click or drag to change it.
+///
+/// `set` runs on every change while dragging (cheap updates only); `commit` runs once when the
+/// mouse is released, which is the moment to do expensive work such as restarting a renderer.
+pub fn slider(
+    id: &'static str,
+    value: u8,
+    width: f32,
+    set: impl Fn(u8, &mut Window, &mut App) + 'static,
+    commit: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    const STEPS: usize = 20;
+    let set = Rc::new(set);
+    let commit = Rc::new(commit);
+    let commit_outside = commit.clone();
+
+    let fill = width * f32::from(value.min(100)) / 100.;
+    let knob_left = (fill - 6.).clamp(0., width - 12.);
+
+    // Invisible columns on top of the bar: each one knows the value it stands for.
+    let hit_areas = (0..=STEPS).map(|step| {
+        let value = (step * 100 / STEPS) as u8;
+        let on_down = set.clone();
+        let on_drag = set.clone();
+        div()
+            .id((id, step))
+            .h_full()
+            .flex_1()
+            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| on_down(value, window, cx))
+            .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    on_drag(value, window, cx);
+                }
+            })
+    });
+
+    div()
+        .id(id)
+        .relative()
+        .w(px(width))
+        .h(px(20.))
+        .flex_none()
+        .cursor_pointer()
+        .child(div().absolute().top(px(8.)).left_0().w_full().h(px(4.)).rounded_full().bg(rgb(theme::RAISED)))
+        .child(div().absolute().top(px(8.)).left_0().w(px(fill)).h(px(4.)).rounded_full().bg(rgb(theme::ACCENT)))
+        .child(div().absolute().top(px(4.)).left(px(knob_left)).size(px(12.)).rounded_full().bg(rgb(theme::FG)))
+        .child(div().absolute().top_0().left_0().size_full().flex().children(hit_areas))
+        .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| commit(window, cx))
+        .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, cx| commit_outside(window, cx))
+}

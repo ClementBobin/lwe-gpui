@@ -1,4 +1,4 @@
-//! Finds the connected monitors by asking `wlr-randr` (Wayland), then `xrandr`.
+//! Last-resort fallback: asks the `wlr-randr` and `xrandr` command-line tools.
 
 use std::process::Command;
 
@@ -6,16 +6,9 @@ use serde_json::Value;
 
 use crate::types::Display;
 
-/// Returns the monitors and whether they were really detected.
-/// When detection fails, one placeholder monitor is returned (never an empty list).
-pub fn detect() -> (Vec<Display>, bool) {
-    match wlr_randr().or_else(xrandr).filter(|found| !found.is_empty()) {
-        Some(found) => (found, true),
-        None => (
-            vec![Display { name: "DP-1".into(), width: 1920, height: 1080, x: 0, y: 0, primary: true }],
-            false,
-        ),
-    }
+/// Tries `wlr-randr`, then `xrandr`.
+pub fn detect() -> Option<Vec<Display>> {
+    wlr_randr().or_else(xrandr)
 }
 
 fn run(command: &str, args: &[&str]) -> Option<String> {

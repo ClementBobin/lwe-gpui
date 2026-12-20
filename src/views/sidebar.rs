@@ -4,30 +4,54 @@ use crate::{
     app::Shell,
     theme,
     types::Page,
-    ui::button,
+    ui::icon,
 };
 
 impl Shell {
+    /// The narrow icon rail on the left.
     pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let logo = div()
+            .size(px(28.))
+            .mb_2()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_lg()
+            .bg(rgb(theme::ACCENT))
+            .child(div().size(px(12.)).rounded_full().border_2().border_color(rgb(theme::ACCENT_FG)));
+
         div()
             .w(px(theme::SIDEBAR_WIDTH))
             .flex_none()
             .flex()
             .flex_col()
+            .items_center()
             .gap_1()
-            .p_2()
+            .py_3()
+            .bg(rgb(theme::CARD))
             .border_r_1()
             .border_color(rgb(theme::LINE))
+            .child(logo)
             .children(Page::ALL.iter().enumerate().map(|(i, &page)| {
-                button(("page", i), page.label(), self.page == page).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                let active = self.page == page;
+                div()
+                    .id(("page", i))
+                    .size(px(34.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .bg(rgb(if active { theme::RAISED } else { theme::CARD }))
+                    .hover(|style| style.bg(rgb(theme::RAISED)))
+                    .child(icon(page.icon(), 17., if active { theme::ACCENT } else { theme::MUTED }))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.page = page;
                         if page == Page::Workshop && !this.workshop.loaded {
                             this.fetch_workshop(cx);
                         }
                         cx.notify();
-                    },
-                ))
+                    }))
             }))
     }
 }
