@@ -20,6 +20,9 @@ fn read(dir: PathBuf) -> Option<Wallpaper> {
         .as_array()
         .map(|tags| tags.iter().filter_map(|t| t.as_str()).collect::<Vec<_>>().join(", "))
         .unwrap_or_default();
+    let author = Some(text("author"))
+        .filter(|author| !author.is_empty())
+        .unwrap_or_else(|| if project["workshopurl"].is_string() { "Workshop" } else { "Unknown" }.to_string());
     let preview = Some(text("preview"))
         .filter(|name| !name.is_empty())
         .map(|name| dir.join(name))
@@ -28,6 +31,7 @@ fn read(dir: PathBuf) -> Option<Wallpaper> {
         title: text("title"),
         kind: text("type").to_lowercase(),
         tags,
+        author,
         preview,
         dir: Some(dir),
     })
@@ -59,6 +63,7 @@ pub fn load() -> (Vec<Wallpaper>, bool) {
             title: format!("Placeholder {n:03}"),
             kind: kinds[n % 3].into(),
             tags: "Demo".into(),
+            author: "Workshop".into(),
             dir: None,
             preview: None,
         });

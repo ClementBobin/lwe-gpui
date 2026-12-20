@@ -6,8 +6,8 @@ use gpui::{
 use crate::{
     app::Shell,
     theme,
-    types::KindFilter,
-    ui::{artwork, edit_text, ghost_button, heading, pill, search_field},
+    types::{Compat, KindFilter},
+    ui::{artwork, edit_text, ghost_button, heading, icon, pill, search_field},
 };
 
 impl Shell {
@@ -16,6 +16,11 @@ impl Shell {
         let wallpaper = &self.library[index];
         let selected = self.selected == Some(index);
         let playing = self.screens.iter().any(|&(_, wallpaper)| wallpaper == index);
+        let compat = self
+            .compat
+            .get(&wallpaper.key())
+            .map(|record| record.status)
+            .filter(|&status| status != Compat::Unknown && self.settings.show_compat_dot);
         div()
             .id(("card", index))
             .size(px(side))
@@ -46,20 +51,34 @@ impl Shell {
                     .truncate()
                     .child(wallpaper.title.clone()),
             )
-            // Green while it is the applied wallpaper.
+            // Top left: this wallpaper is playing on a monitor.
             .children(playing.then(|| {
+                div()
+                    .absolute()
+                    .top_2()
+                    .left_2()
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgb(theme::ACCENT))
+                    .child(icon("play", 10., theme::ACCENT_FG))
+            }))
+            // Top right: how well it runs (only once it is known).
+            .children(compat.map(|status| {
                 div()
                     .absolute()
                     .top_2()
                     .right_2()
                     .size(px(9.))
                     .rounded_full()
-                    .bg(rgb(theme::GREEN))
+                    .bg(rgb(status.color()))
                     .border_1()
                     .border_color(hsla(0., 0., 0., 0.5))
             }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.selected = Some(index);
+                this.select(index);
                 cx.notify();
             }))
     }

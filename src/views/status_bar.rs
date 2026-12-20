@@ -58,7 +58,7 @@ impl Shell {
                 icon_button("toggle-mute", if muted { "volume-x" } else { "volume-2" }).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         this.settings.mute_audio = !this.settings.mute_audio;
-                        this.commit_audio();
+                        this.commit_playback();
                         cx.notify();
                     },
                 )),

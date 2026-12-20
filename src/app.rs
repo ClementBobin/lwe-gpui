@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -14,13 +15,14 @@ use crate::{
     backend::Backend,
     config, library,
     system::{
-        displays,
+        displays, meta,
+        scan::{Scan, ScanItem},
         tray::{Tray, TrayState},
         workshop,
     },
     theme,
     types::{
-        AudioOverride, Command, Display, KindFilter, Page, Playlist, PlaylistDraft, Running, Settings, Wallpaper,
+        Compat, CompatRecord, WallpaperMeta, WallpaperOverride, Command, Display, KindFilter, Page, Playlist, PlaylistDraft, Running, Settings, Wallpaper,
         WorkshopState,
     },
 };
@@ -39,8 +41,18 @@ pub struct Shell {
     pub(crate) show_logs: bool,
     /// Which wallpaper (library position) each monitor shows, by monitor name.
     pub(crate) screens: Vec<(String, usize)>,
-    /// Audio settings that replace the global ones, by wallpaper key.
-    pub(crate) overrides: HashMap<String, AudioOverride>,
+    /// Settings that replace the global ones for one wallpaper, by wallpaper key.
+    pub(crate) overrides: HashMap<String, WallpaperOverride>,
+    /// Compatibility of each tested wallpaper, by wallpaper key.
+    pub(crate) compat: HashMap<String, CompatRecord>,
+    /// Size and resolution of the wallpapers selected so far, by wallpaper key.
+    pub(crate) meta: HashMap<String, WallpaperMeta>,
+    /// The open dropdown of the details panel, and whether its Settings block is expanded.
+    pub(crate) menu: Option<DetailsMenu>,
+    pub(crate) settings_open: bool,
+    /// The "scan all wallpapers" run in progress, and why the last one stopped early.
+    pub(crate) scan: Option<Arc<Scan>>,
+    pub(crate) scan_note: String,
     /// Wallpaper on the target monitor, and that monitor. Kept in sync by `refresh_active`.
     pub(crate) active: Option<usize>,
     pub(crate) active_display: Option<usize>,
@@ -63,6 +75,14 @@ pub struct Shell {
     pub(crate) search_focus: FocusHandle,
     pub(crate) backend: Backend,
     pub(crate) status: SharedString,
+}
+
+/// A dropdown that opens inside the details panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DetailsMenu {
+    Apply,
+    Compat,
+    Scaling,
 }
 
 /// Which way to move in a rotating playlist.
@@ -99,6 +119,12 @@ impl Shell {
             show_logs: false,
             screens: Vec::new(),
             overrides: config::load("overrides.json"),
+            compat: config::load("compatibility.json"),
+            meta: HashMap::new(),
+            menu: None,
+            settings_open: true,
+            scan: None,
+            scan_note: String::new(),
             active: None,
             active_display: None,
             settings: Settings::load(),
@@ -273,15 +299,125 @@ impl Shell {
         self.refresh_active();
     }
 
-    /// Saves audio settings and applies them to what is playing right now.
-    pub(crate) fn commit_audio(&mut self) {
+    /// Selects a wallpaper for the details panel and reads what that costs a disk walk.
+    pub(crate) fn select(&mut self, index: usize) {
+        self.selected = Some(index);
+        self.menu = None;
+        let wallpaper = &self.library[index];
+        if let (Some(dir), false) = (wallpaper.dir.clone(), self.meta.contains_key(&wallpaper.key())) {
+            let key = wallpaper.key();
+            self.meta.insert(key, meta::read(&dir));
+        }
+    }
+
+    pub(crate) fn save_compat(&self) {
+        config::save("compatibility.json", &self.compat);
+    }
+
+    /// The user picks a status: it sticks, whatever the tests say later.
+    pub(crate) fn set_compat(&mut self, key: &str, status: Compat) {
+        let tested = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.compat.insert(key.to_string(), CompatRecord { status, errors: Vec::new(), manual: true, tested });
+        self.save_compat();
+    }
+
+    /// Records an automatic result. It never replaces a manual choice, and only replaces an
+    /// earlier automatic result when it is worse (as in the reference app).
+    fn set_auto_compat(&mut self, key: &str, status: Compat, errors: Vec<String>) -> bool {
+        let replace = match self.compat.get(key) {
+            None => true,
+            Some(old) => !old.manual && status.severity() > old.status.severity(),
+        };
+        if replace {
+            let tested = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            self.compat.insert(key.to_string(), CompatRecord { status, errors, manual: false, tested });
+        }
+        replace
+    }
+
+    /// Judges the wallpapers that are running from what their renderers print on stderr.
+    fn auto_classify(&mut self) -> bool {
+        let mut changed = false;
+        for (screen, wallpaper) in self.screens.clone() {
+            let key = self.library[wallpaper].key();
+            if self.compat.get(&key).is_some_and(|record| record.manual) {
+                continue;
+            }
+            let stderr: Vec<String> =
+                self.backend.log_lines_for(&screen).into_iter().filter(|l| l.is_error).map(|l| l.text).collect();
+            let exited = self.backend.has_exited(&screen);
+            if stderr.is_empty() && !exited {
+                continue;
+            }
+            let (status, errors) = crate::types::classify_compat(&stderr.join("\n"), exited);
+            changed |= self.set_auto_compat(&key, status, errors);
+        }
+        if changed {
+            self.save_compat();
+        }
+        changed
+    }
+
+    /// Tests every wallpaper that has no result yet. `retest` first forgets the automatic ones.
+    pub(crate) fn start_scan(&mut self, retest: bool) {
+        if self.scan.is_some() {
+            return;
+        }
+        if retest {
+            self.compat.retain(|_, record| record.manual);
+        }
+        let items: Vec<ScanItem> = self
+            .library
+            .iter()
+            .filter(|w| !self.compat.contains_key(&w.key()))
+            .filter_map(|w| Some(ScanItem { key: w.key(), title: w.title.clone(), dir: w.dir.clone()? }))
+            .collect();
+        self.scan_note = if !self.real {
+            "No Steam library found, so there is nothing to scan.".into()
+        } else if items.is_empty() {
+            "Every wallpaper has been tested already.".into()
+        } else {
+            String::new()
+        };
+        if !items.is_empty() {
+            self.scan = Some(Scan::start(items));
+        }
+    }
+
+    pub(crate) fn stop_scan(&mut self) {
+        if let Some(scan) = &self.scan {
+            scan.abort();
+        }
+    }
+
+    /// Takes in the results of the running scan.
+    fn poll_scan(&mut self) {
+        let Some(scan) = self.scan.clone() else { return };
+        let results = scan.take_results();
+        let changed = !results.is_empty();
+        for (key, status, errors) in results {
+            self.set_auto_compat(&key, status, errors);
+        }
+        if changed {
+            self.save_compat();
+        }
+        if scan.is_finished() {
+            if scan.missing_backend() {
+                self.scan_note = "linux-wallpaperengine could not be started, so nothing was tested.".into();
+            }
+            self.scan = None;
+        }
+    }
+
+    /// Saves settings and overrides and applies them to what is playing right now.
+    pub(crate) fn commit_playback(&mut self) {
         self.save_settings();
         config::save("overrides.json", &self.overrides);
         self.sync_renderers();
     }
 
     /// Changes one wallpaper's audio override; an override that ends up empty is removed.
-    pub(crate) fn set_override(&mut self, key: &str, change: impl FnOnce(&mut AudioOverride)) {
+    pub(crate) fn set_override(&mut self, key: &str, change: impl FnOnce(&mut WallpaperOverride)) {
         let entry = self.overrides.entry(key.to_string()).or_default();
         change(entry);
         if entry.is_empty() {
@@ -408,7 +544,11 @@ impl Shell {
     /// Called once a second: updates the tray and moves on when the interval is over.
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.sync_tray();
-        if self.show_logs {
+        let classified = self.auto_classify();
+        // The tick that ends a scan must repaint too, so check before polling.
+        let scanning = self.scan.is_some();
+        self.poll_scan();
+        if self.show_logs || scanning || classified {
             cx.notify();
         }
         let Some(run) = self.running else { return };

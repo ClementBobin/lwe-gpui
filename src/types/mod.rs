@@ -2,6 +2,8 @@
 
 mod audio;
 mod command;
+mod compat;
+mod overrides;
 mod display;
 mod filter;
 mod page;
@@ -10,13 +12,14 @@ mod settings;
 mod wallpaper;
 mod workshop;
 
-pub use audio::AudioOverride;
 pub(crate) use audio::plan as audio_plan;
 pub use command::Command;
+pub use compat::{Compat, CompatRecord, classify as classify_compat};
+pub use overrides::WallpaperOverride;
 pub use display::Display;
 pub use filter::KindFilter;
 pub use page::Page;
 pub use playlist::{Playlist, PlaylistDraft, Running};
 pub use settings::{Scaling, Settings};
-pub use wallpaper::Wallpaper;
+pub use wallpaper::{Wallpaper, WallpaperMeta};
 pub use workshop::{WorkshopItem, WorkshopSort, WorkshopState};

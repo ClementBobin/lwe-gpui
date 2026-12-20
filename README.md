@@ -22,7 +22,7 @@ src/
   backend.rs      starts/stops linux-wallpaperengine
   config.rs       JSON files in ~/.config/lwe-gpui (settings, playlists)
   types/          data types: Wallpaper, Page, KindFilter, Settings, Display, Playlist
-  system/         monitors (Wayland xdg-output, X11 RandR, CLI fallback), the system tray, and the Steam Workshop (HTTP, steamcmd)
+  system/         monitors (Wayland xdg-output, X11 RandR, CLI fallback), wallpaper size/resolution, compatibility scan, the system tray, and the Steam Workshop (HTTP, steamcmd)
   ui/             reusable pieces: buttons, icons, artwork, search field, heading/fact
   views/          sidebar, installed (grid), details, displays, settings, playlists, playlist_editor, workshop, status_bar
 ```
@@ -71,6 +71,17 @@ right away.
 
 Each monitor runs its own `linux-wallpaperengine` process. When several monitors show the same
 wallpaper, only one of them (the primary monitor first) plays sound, the others get `--silent`.
+
+## Compatibility
+
+Each wallpaper has a status like in jagrat7/linux-wallpaper-engine: Perfect, Minor Issues,
+Major Issues, Broken or Unknown, shown as a dot on its card and as a selector in the details
+panel. It is judged from what `linux-wallpaperengine` prints on stderr (warnings such as
+"not supported" or "missing texture" mean Minor, crashes or an early exit mean Broken), both
+while a wallpaper plays and in Settings > Compatibility > Rescan, which starts every untested
+wallpaper hidden for 5 seconds, three at a time. Picking a status by hand is final: tests never
+replace it, and an automatic result only replaces an older one when it is worse. Results are
+saved in `~/.config/lwe-gpui/compatibility.json`.
 
 ## Debug logs
 

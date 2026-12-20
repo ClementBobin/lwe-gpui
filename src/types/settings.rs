@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{config, types::AudioOverride};
+use crate::{config, types::WallpaperOverride};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,6 +49,8 @@ pub struct Settings {
     pub disable_parallax: bool,
     pub disable_particles: bool,
     pub show_status_bar: bool,
+    /// The colored compatibility dot on wallpaper cards.
+    pub show_compat_dot: bool,
     /// Keep the app alive in the system tray when the window is closed.
     pub run_in_background: bool,
     /// Steam Web API key for browsing the Workshop. `STEAM_API_KEY` also works.
@@ -71,6 +73,7 @@ impl Default for Settings {
             disable_parallax: false,
             disable_particles: false,
             show_status_bar: true,
+            show_compat_dot: true,
             run_in_background: true,
             steam_api_key: String::new(),
             steam_user: String::new(),
@@ -89,9 +92,9 @@ impl Settings {
 
     /// Command line options for linux-wallpaperengine. Check them with `--help`.
     ///
-    /// `audio` replaces the global audio settings for one wallpaper. `silent` forces silence
+    /// `audio` holds the per-wallpaper overrides (audio, scaling, mouse, parallax). `silent` forces silence
     /// whatever the settings say (used when the same wallpaper already plays sound on another monitor).
-    pub fn renderer_args(&self, audio: &AudioOverride, silent: bool) -> Vec<String> {
+    pub fn renderer_args(&self, audio: &WallpaperOverride, silent: bool) -> Vec<String> {
         let volume = audio.volume.unwrap_or(self.volume);
         let muted = silent || audio.muted.unwrap_or(self.mute_audio);
         let reactive = audio.reactive.unwrap_or(self.audio_reactive);
@@ -99,7 +102,7 @@ impl Settings {
             "--fps".to_string(),
             self.fps.to_string(),
             "--scaling".to_string(),
-            self.scaling.flag().to_string(),
+            audio.scaling.unwrap_or(self.scaling).flag().to_string(),
             "--volume".to_string(),
             volume.to_string(),
         ];
@@ -108,8 +111,8 @@ impl Settings {
             (self.keep_playing_with_other_audio, "--noautomute"),
             (!reactive, "--no-audio-processing"),
             (!self.pause_on_fullscreen, "--no-fullscreen-pause"),
-            (self.disable_mouse, "--disable-mouse"),
-            (self.disable_parallax, "--disable-parallax"),
+            (audio.disable_mouse.unwrap_or(self.disable_mouse), "--disable-mouse"),
+            (audio.disable_parallax.unwrap_or(self.disable_parallax), "--disable-parallax"),
             (self.disable_particles, "--disable-particles"),
         ];
         args.extend(flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag.to_string()));

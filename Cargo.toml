@@ -14,3 +14,4 @@ ksni = { version = "0.3", default-features = false, features = ["blocking", "asy
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 x11rb = { version = "0.13", features = ["randr"] }
+imagesize = "0.15.0"

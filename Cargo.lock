@@ -2870,6 +2870,7 @@ dependencies = [
  "async-channel",
  "gpui",
  "gpui_platform",
+ "imagesize",
  "ksni",
  "serde",
  "serde_json",

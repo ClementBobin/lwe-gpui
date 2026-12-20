@@ -3,8 +3,8 @@ use gpui::{ClickEvent, Context, Div, Stateful, div, prelude::*, px, rgb};
 use crate::{
     app::Shell,
     theme,
-    types::{Scaling, Settings},
-    ui::{button, heading, row, section, switch},
+    types::{Compat, Scaling, Settings},
+    ui::{button, ghost_button, heading, icon, row, section, switch},
 };
 
 impl Shell {
@@ -43,7 +43,7 @@ impl Shell {
                 let value = field(&mut this.settings);
                 *value = !*value;
                 if live {
-                    this.commit_audio();
+                    this.commit_playback();
                 } else {
                     this.save_settings();
                 }
@@ -81,6 +81,66 @@ impl Shell {
             .child(div().w(px(44.)).text_right().child(format!("{}%", self.settings.volume)))
     }
 
+    /// The "scan all wallpapers" block with its summary line.
+    fn compatibility_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let scanning = self.scan.is_some();
+        let action = if scanning {
+            ghost_button("stop-scan", "square", "Stop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.stop_scan();
+                cx.notify();
+            }))
+        } else {
+            ghost_button("rescan", "scan", "Rescan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.start_scan(true);
+                cx.notify();
+            }))
+        };
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child("Scan all wallpapers")
+                    .child(div().text_xs().text_color(rgb(theme::MUTED)).child(
+                        "Starts each wallpaper hidden for a few seconds and checks what the renderer reports.",
+                    )),
+            )
+            .child(action);
+
+        // Counts of the installed wallpapers by result.
+        let statuses: Vec<Compat> = self
+            .library
+            .iter()
+            .filter_map(|w| self.compat.get(&w.key()))
+            .map(|record| record.status)
+            .filter(|&status| status != Compat::Unknown)
+            .collect();
+        let count = |wanted: &[Compat]| statuses.iter().filter(|status| wanted.contains(status)).count();
+        let chip = |icon_name: &'static str, color: u32, n: usize| {
+            div().flex().items_center().gap_1().child(icon(icon_name, 13., color)).child(n.to_string())
+        };
+        let summary = if let Some(scan) = &self.scan {
+            let (done, total, current) = scan.progress();
+            div().text_color(rgb(theme::MUTED)).child(format!("Testing {done}/{total}  {current}"))
+        } else if !self.scan_note.is_empty() {
+            div().text_color(rgb(theme::MUTED)).child(self.scan_note.clone())
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(chip("check", Compat::Perfect.color(), count(&[Compat::Perfect])))
+                .child(chip("clock", Compat::Minor.color(), count(&[Compat::Minor, Compat::Major])))
+                .child(chip("x", Compat::Broken.color(), count(&[Compat::Broken])))
+                .child(div().text_color(rgb(theme::MUTED)).child(format!("{} tested", statuses.len())))
+        };
+        vec![head, summary]
+    }
+
     pub(crate) fn settings_page(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let s = self.settings.clone();
         let scalings: Vec<_> = Scaling::ALL.iter().map(|&m| (m.label(), m)).collect();
@@ -88,6 +148,7 @@ impl Shell {
         let mut general_rows = vec![
             self.toggle("Pause on fullscreen apps", s.pause_on_fullscreen, |s| &mut s.pause_on_fullscreen, cx),
             self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx),
+            self.toggle("Show compatibility dot", s.show_compat_dot, |s| &mut s.show_compat_dot, cx),
             self.toggle(
                 "Keep running in the tray when the window closes",
                 s.run_in_background,
@@ -101,6 +162,7 @@ impl Shell {
             ));
         }
         let general = section("General", general_rows);
+        let compatibility = section("Compatibility", self.compatibility_rows(cx));
         let audio = section(
             "Audio",
             vec![
@@ -139,6 +201,7 @@ impl Shell {
             .p(px(theme::PAGE_PAD))
             .child(heading("Settings", "Saved automatically. Audio changes apply right away; other renderer options apply the next time you press Apply."))
             .child(general)
+            .child(compatibility)
             .child(audio)
             .child(display)
             .child(div().text_color(rgb(theme::MUTED)).child(

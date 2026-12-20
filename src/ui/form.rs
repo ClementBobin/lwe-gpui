@@ -9,6 +9,7 @@ fn section_icon(title: &str) -> Option<&'static str> {
         "Audio" => Some("volume-2"),
         "Display" | "Monitors" | "Monitor layout" => Some("monitor"),
         "Performance" => Some("gauge"),
+        "Compatibility" => Some("shield-check"),
         _ => None,
     }
 }

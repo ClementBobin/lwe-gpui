@@ -1,20 +1,3 @@
-use serde::{Deserialize, Serialize};
-
-/// Audio settings of one wallpaper. `None` means "use the global setting".
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AudioOverride {
-    pub volume: Option<u8>,
-    pub muted: Option<bool>,
-    pub reactive: Option<bool>,
-}
-
-impl AudioOverride {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
 use crate::types::Display;
 
 /// What each monitor should play: `(monitor, wallpaper, silent)`.

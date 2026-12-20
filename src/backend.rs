@@ -82,6 +82,11 @@ impl Backend {
         Ok(())
     }
 
+    /// True when the renderer on `screen` quit by itself (it crashed or refused the wallpaper).
+    pub fn has_exited(&mut self, screen: &str) -> bool {
+        self.instances.get_mut(screen).is_some_and(|instance| matches!(instance.child.try_wait(), Ok(Some(_))))
+    }
+
     pub fn stop_screen(&mut self, screen: &str) {
         if let Some(mut instance) = self.instances.remove(screen) {
             let _ = instance.child.kill();
