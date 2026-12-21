@@ -12,6 +12,8 @@
 - [] clone single wallpaper/stetch single wallpaper/wallpaper per display?
 - [] advance details options
 - [] hidden wallpaper like on steam for games?
+- [] list wallpaper propreties and allow users to change them
+- [] manual asset folder
 
 # System tray:
 - [] random wallpaper (system tray)
