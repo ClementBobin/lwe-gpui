@@ -6,7 +6,7 @@ use async_channel::Sender;
 use ksni::{
     MenuItem,
     blocking::{Handle, TrayMethods},
-    menu::{StandardItem, SubMenu},
+    menu::{CheckmarkItem, StandardItem, SubMenu},
 };
 
 use crate::types::Command;
@@ -20,6 +20,10 @@ pub struct TrayState {
     pub now_playing: Option<String>,
     /// Whether Next and Previous make sense (a playlist is rotating).
     pub can_step: bool,
+    pub muted: bool,
+    pub paused: bool,
+    /// Recently applied wallpapers as `(key, title)`, newest first.
+    pub recent: Vec<(String, String)>,
 }
 
 struct LweTray {
@@ -37,7 +41,7 @@ fn command_item(label: impl Into<String>, enabled: bool, command: Command) -> Me
     StandardItem {
         label: label.into(),
         enabled,
-        activate: Box::new(move |tray: &mut LweTray| tray.send(command)),
+        activate: Box::new(move |tray: &mut LweTray| tray.send(command.clone())),
         ..Default::default()
     }
     .into()
@@ -91,10 +95,42 @@ impl ksni::Tray for LweTray {
         };
         items.push(SubMenu { label: "Playlists".into(), submenu: playlists, ..Default::default() }.into());
 
+        let recent: Vec<MenuItem<Self>> = if state.recent.is_empty() {
+            vec![note("Nothing applied yet")]
+        } else {
+            state
+                .recent
+                .iter()
+                // A single underscore would be read as the menu's shortcut marker.
+                .map(|(key, title)| command_item(title.replace('_', "__"), true, Command::PlayRecent(key.clone())))
+                .collect()
+        };
+        items.push(SubMenu { label: "Recent wallpapers".into(), submenu: recent, ..Default::default() }.into());
+        items.push(command_item("Random wallpaper", true, Command::Random));
+
         items.push(MenuItem::Separator);
         items.push(command_item("Previous wallpaper", state.can_step, Command::Previous));
         items.push(command_item("Next wallpaper", state.can_step, Command::Next));
         items.push(command_item("Stop", state.now_playing.is_some(), Command::Stop));
+        items.push(
+            CheckmarkItem {
+                label: "Pause".into(),
+                enabled: state.now_playing.is_some(),
+                checked: state.paused,
+                activate: Box::new(|tray: &mut LweTray| tray.send(Command::TogglePause)),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(
+            CheckmarkItem {
+                label: "Mute".into(),
+                checked: state.muted,
+                activate: Box::new(|tray: &mut LweTray| tray.send(Command::ToggleMute)),
+                ..Default::default()
+            }
+            .into(),
+        );
         items.push(MenuItem::Separator);
         items.push(command_item("Quit", true, Command::Quit));
         items

@@ -10,8 +10,9 @@ impl Shell {
     /// The "Debug Logs" window: the renderer's command line and its live output.
     pub(crate) fn logs_modal(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let target = self.target_name();
-        let lines = self.backend.log_lines_for(&target);
-        let command = self.backend.command_for(&target);
+        let renderer = self.renderer_key(&target);
+        let lines = self.backend.log_lines_for(&renderer);
+        let command = self.backend.command_for(&renderer);
         let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
         let copy_command = command.clone();
 

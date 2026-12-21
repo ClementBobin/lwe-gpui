@@ -2,6 +2,7 @@
 
 pub mod autostart;
 pub mod displays;
+pub mod led;
 pub mod meta;
 pub mod scan;
 pub mod tray;

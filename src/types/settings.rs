@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::types::DisplayGroup;
 use crate::{config, types::WallpaperOverride};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +126,13 @@ pub struct Settings {
     pub grid_size: GridSize,
     /// Scaling chosen for one monitor (by name); monitors not listed use `scaling`.
     pub monitor_scaling: HashMap<String, Scaling>,
+    /// Monitors that one wallpaper can be stretched across (`--screen-span`).
+    pub display_groups: Vec<DisplayGroup>,
+    /// Set RGB hardware to the wallpaper's main color through OpenRGB's SDK server.
+    pub led_enabled: bool,
+    /// Where that server listens (OpenRGB's default is 127.0.0.1:6742).
+    pub led_host: String,
+    pub led_port: u16,
     /// The tinted gradient behind the app; off gives a flat background.
     pub background_gradient: bool,
     /// Run the renderer in a normal window (`--window`) instead of on the desktop background.
@@ -160,6 +168,10 @@ impl Default for Settings {
             theme: ThemeMode::System,
             grid_size: GridSize::Medium,
             monitor_scaling: HashMap::new(),
+            display_groups: Vec::new(),
+            led_enabled: false,
+            led_host: "127.0.0.1".to_string(),
+            led_port: 6742,
             background_gradient: true,
             window_mode: false,
             window_size: String::new(),
@@ -210,11 +222,30 @@ impl Settings {
             (self.disable_particles, "--disable-particles"),
         ];
         args.extend(flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag.to_string()));
+        for (name, value) in &audio.properties {
+            args.extend(["--set-property".to_string(), format!("{name}={value}")]);
+        }
         if self.window_mode {
             // Geometry is XxYxWxH. The backend then skips `--screen-root`.
             let (width, height) = parse_size(&self.window_size).unwrap_or((1920, 1080));
             args.extend(["--window".to_string(), format!("0x0x{width}x{height}")]);
         }
         args
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changed_properties_become_set_property_options() {
+        let mut wallpaper = WallpaperOverride::default();
+        wallpaper.properties.insert("bloom".into(), "1".into());
+        wallpaper.properties.insert("speed".into(), "0.5".into());
+        let args = Settings::default().renderer_args(&wallpaper, false, "DP-1");
+        let found: Vec<&str> = args.windows(2).filter(|pair| pair[0] == "--set-property").map(|pair| pair[1].as_str()).collect();
+        assert_eq!(found, ["bloom=1", "speed=0.5"]);
+        assert!(!Settings::default().renderer_args(&WallpaperOverride::default(), false, "DP-1").contains(&"--set-property".to_string()));
     }
 }

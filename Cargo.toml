@@ -15,3 +15,6 @@ wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 x11rb = { version = "0.13", features = ["randr"] }
 imagesize = "0.15.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+openrgb2 = "0.4"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time"] }

@@ -25,6 +25,8 @@ struct Instance {
     child: Child,
     /// The full command line; a different one means the process must be restarted.
     command: String,
+    /// Frozen with SIGSTOP.
+    paused: bool,
 }
 
 #[derive(Default)]
@@ -46,13 +48,19 @@ fn pump(stream: impl io::Read + Send + 'static, screen: String, is_error: bool, 
 }
 
 impl Backend {
-    /// Makes sure the renderer on `screen` runs exactly this wallpaper with these options.
+    /// Makes sure the renderer called `screen` runs exactly this wallpaper with these options.
+    /// `screen` is a monitor name, or several names joined with commas for one wallpaper
+    /// stretched across them (`--screen-span`).
     /// Does nothing when it already does; restarts it when anything differs or it has exited.
     pub fn ensure(&mut self, screen: &str, dir: &Path, options: &[String]) -> io::Result<()> {
         // In window mode (`--window` among the options) the renderer opens its own window,
         // so it is not tied to a monitor with `--screen-root`.
         let windowed = options.iter().any(|option| option == "--window");
-        let target: Vec<&str> = if windowed { Vec::new() } else { vec!["--screen-root", screen] };
+        let target: Vec<&str> = match (windowed, screen.contains(',')) {
+            (true, _) => Vec::new(),
+            (false, true) => vec!["--screen-span", screen],
+            (false, false) => vec!["--screen-root", screen],
+        };
         let command = format!(
             "linux-wallpaperengine {} {} --bg {}",
             target.join(" "),
@@ -83,8 +91,20 @@ impl Backend {
         if let Some(stderr) = child.stderr.take() {
             pump(stderr, screen.to_string(), true, self.logs.clone());
         }
-        self.instances.insert(screen.to_string(), Instance { child, command });
+        self.instances.insert(screen.to_string(), Instance { child, command, paused: false });
         Ok(())
+    }
+
+    /// Freezes (SIGSTOP) or resumes (SIGCONT) every renderer. A frozen renderer draws nothing
+    /// and uses no CPU or GPU time; its last frame stays on screen.
+    pub fn set_paused(&mut self, paused: bool) {
+        for instance in self.instances.values_mut() {
+            if instance.paused != paused {
+                let signal = if paused { "-STOP" } else { "-CONT" };
+                let sent = Command::new("kill").arg(signal).arg(instance.child.id().to_string()).status();
+                instance.paused = sent.is_ok_and(|status| status.success()) == paused;
+            }
+        }
     }
 
     /// True when the renderer on `screen` quit by itself (it crashed or refused the wallpaper).
@@ -168,9 +188,22 @@ mod tests {
         assert!(backend.command_for("DP-1").contains("--silent"));
         assert_eq!(backend.log_lines_for("HDMI-1").len(), 1, "logs are kept per monitor");
 
+        backend.ensure("DP-1,DP-2", wallpaper, &loud).unwrap();
+        assert!(backend.command_for("DP-1,DP-2").contains("--screen-span DP-1,DP-2 "), "a key with commas spans");
         backend.retain(&["HDMI-1".to_string()]);
         assert!(backend.command_for("DP-1").is_empty(), "monitors not in the list are stopped");
         assert!(!backend.command_for("HDMI-1").is_empty());
+
+        backend.set_paused(true);
+        let state = |backend: &Backend, screen: &str| {
+            let pid = backend.instances[screen].child.id();
+            fs::read_to_string(format!("/proc/{pid}/stat")).unwrap().rsplit(") ").next().unwrap().chars().next().unwrap()
+        };
+        settle();
+        assert_eq!(state(&backend, "HDMI-1"), 'T', "paused renderers are stopped");
+        backend.set_paused(false);
+        settle();
+        assert_ne!(state(&backend, "HDMI-1"), 'T', "resumed renderers run again");
         backend.retain(&[]);
         let _ = fs::remove_dir_all(&dir);
     }

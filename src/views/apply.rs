@@ -78,13 +78,40 @@ impl Shell {
                 this.run_apply(target, Screens::All);
                 cx.notify();
             }));
+            // Only a wallpaper can be stretched, and only over two or more monitors.
+            let stretch: Vec<Stateful<Div>> = if matches!(target, ApplyTarget::Wallpaper(_)) && self.displays.len() >= 2 {
+                let line = |id: (&'static str, usize), label: String| {
+                    popup_item(
+                        id,
+                        false,
+                        div().flex().items_center().gap_2().child(icon("monitor", 14., theme::muted())).child(div().truncate().child(label)),
+                    )
+                };
+                let mut items = vec![line(("apply-stretch", number), "Stretch across all".into()).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.run_apply(target, Screens::Stretched);
+                        cx.notify();
+                    },
+                ))];
+                items.extend(self.settings.display_groups.iter().enumerate().map(|(g, group)| {
+                    line(("apply-group", g), format!("Stretch: {}", group.label())).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.run_apply(target, Screens::Group(g));
+                            cx.notify();
+                        },
+                    ))
+                }));
+                items
+            } else {
+                Vec::new()
+            };
             deferred(
                 div()
                     .id((popup_id, number))
                     .absolute()
                     .top_10()
                     .right_0()
-                    .w(px(190.))
+                    .w(px(230.))
                     .occlude()
                     .flex()
                     .flex_col()
@@ -96,7 +123,8 @@ impl Shell {
                     .border_color(rgb(theme::line()))
                     .children(items)
                     .child(popup_rule())
-                    .child(all),
+                    .child(all)
+                    .children(stretch),
             )
             .with_priority(2)
         });

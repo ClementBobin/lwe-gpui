@@ -18,14 +18,15 @@ use crate::{
     backend::Backend,
     config, library,
     system::{
-        autostart, displays, meta,
+        autostart, displays, led::Leds, meta,
         scan::{Scan, ScanItem},
         tray::{Tray, TrayState},
         workshop,
     },
     theme,
     types::{
-        Command, Compat, CompatRecord, Display, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
+        properties::{self, Properties},
+        Command, Compat, CompatRecord, Display, DisplayGroup, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
         ThemeMode, Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
     },
 };
@@ -67,6 +68,10 @@ pub struct Shell {
     /// The open dropdown of the details panel, and whether its Settings block is expanded.
     pub(crate) menu: Option<DetailsMenu>,
     pub(crate) settings_open: bool,
+    /// The Properties block of the details panel is expanded.
+    pub(crate) properties_open: bool,
+    /// Adjustable properties of the wallpapers selected so far, by wallpaper key.
+    pub(crate) properties: HashMap<String, Properties>,
     /// The "scan all wallpapers" run in progress, and why the last one stopped early.
     pub(crate) scan: Option<Arc<Scan>>,
     pub(crate) scan_note: String,
@@ -84,6 +89,17 @@ pub struct Shell {
     pub(crate) running: Option<Running>,
     /// Wallpapers played before the current one in this playlist run, for Previous.
     pub(crate) history: Vec<usize>,
+    /// Keys of the last applied wallpapers, newest first (`recent.json`).
+    pub(crate) recent: Vec<String>,
+    /// Monitors that currently show one wallpaper stretched across them.
+    pub(crate) spans: Vec<Vec<String>>,
+    /// Displays page: the monitors picked for a new group.
+    pub(crate) group_draft: Vec<String>,
+    /// The OpenRGB worker, started the first time it is needed, and what it was last asked for.
+    pub(crate) leds: Option<Leds>,
+    pub(crate) led_last: Option<String>,
+    /// Renderers are frozen (tray: Pause). Any new apply or Stop ends it.
+    pub(crate) paused: bool,
     /// `None` when the desktop has no system tray.
     pub(crate) tray: Option<Tray>,
     pub(crate) workshop: WorkshopState,
@@ -109,6 +125,8 @@ pub struct Shell {
 pub enum DetailsMenu {
     Compat,
     Scaling,
+    /// The list of the combo property at this position.
+    Property(usize),
 }
 
 /// What an Apply button applies.
@@ -127,6 +145,10 @@ pub enum Screens {
     Current,
     One(usize),
     All,
+    /// One wallpaper stretched across every monitor.
+    Stretched,
+    /// One wallpaper stretched across a saved display group, by position.
+    Group(usize),
 }
 
 /// The one menu that can float over the page at a time.
@@ -163,6 +185,16 @@ fn random_below(n: usize) -> usize {
     nanos as usize % n
 }
 
+/// How many wallpapers the tray's recent list keeps.
+const MAX_RECENT: usize = 8;
+
+/// Puts `key` at the front of the recent list, without duplicates.
+fn remember(recent: &mut Vec<String>, key: String) {
+    recent.retain(|old| *old != key);
+    recent.insert(0, key);
+    recent.truncate(MAX_RECENT);
+}
+
 /// Picks a random item, avoiding the one that is playing when possible.
 fn pick_other(items: &[usize], current: Option<usize>) -> usize {
     let pick = random_below(items.len());
@@ -195,6 +227,8 @@ impl Shell {
             meta: HashMap::new(),
             menu: None,
             settings_open: true,
+            properties_open: true,
+            properties: HashMap::new(),
             scan: None,
             scan_note: String::new(),
             active: None,
@@ -207,6 +241,12 @@ impl Shell {
             draft: None,
             running: None,
             history: Vec::new(),
+            recent: config::load("recent.json"),
+            paused: false,
+            spans: Vec::new(),
+            leds: None,
+            led_last: None,
+            group_draft: Vec::new(),
             tray,
             workshop: WorkshopState::default(),
             name_focus: cx.focus_handle(),
@@ -242,6 +282,19 @@ impl Shell {
         self.window_size_draft.clear();
         self.sync_autostart();
         self.commit_playback();
+    }
+
+    /// Saves the monitors picked on the Displays page as a display group.
+    pub(crate) fn save_group(&mut self) {
+        let mut monitors: Vec<String> =
+            self.displays.iter().map(|display| display.name.clone()).filter(|name| self.group_draft.contains(name)).collect();
+        monitors.dedup();
+        let group = DisplayGroup { monitors };
+        if group.monitors.len() >= 2 && !self.settings.display_groups.contains(&group) {
+            self.settings.display_groups.push(group);
+            self.save_settings();
+        }
+        self.group_draft.clear();
     }
 
     pub(crate) fn save_playlists(&self) {
@@ -423,6 +476,7 @@ impl Shell {
         self.target = self.target.min(self.displays.len() - 1);
         let known: Vec<&str> = self.displays.iter().map(|d| d.name.as_str()).collect();
         self.screens.retain(|(screen, _)| known.contains(&screen.as_str()));
+        self.group_draft.retain(|name| known.contains(&name.as_str()));
         self.sync_renderers();
     }
 
@@ -445,6 +499,30 @@ impl Shell {
         let name = self.target_name();
         self.active = self.screens.iter().find(|(screen, _)| *screen == name).map(|&(_, wallpaper)| wallpaper);
         self.active_display = self.active.map(|_| self.target);
+        self.sync_leds();
+    }
+
+    /// Sets the RGB hardware to the color of the wallpaper on the target monitor, when that
+    /// changed since the last time. Does nothing while "Sync LEDs" is off.
+    pub(crate) fn sync_leds(&mut self) {
+        if !self.settings.led_enabled {
+            return;
+        }
+        let Some(wallpaper) = self.active.and_then(|i| self.library.get(i)) else { return };
+        let Some(preview) = wallpaper.preview.clone() else { return };
+        let (host, port) = (self.settings.led_host.clone(), self.settings.led_port);
+        let asked = format!("{}|{host}:{port}", wallpaper.key());
+        if self.led_last.as_ref() == Some(&asked) {
+            return;
+        }
+        self.led_last = Some(asked);
+        self.leds.get_or_insert_with(Leds::start).send(&host, port, preview);
+    }
+
+    /// Sends the current wallpaper's color again (after the switch in Settings was flipped).
+    pub(crate) fn resend_leds(&mut self) {
+        self.led_last = None;
+        self.sync_leds();
     }
 
     /// What each monitor should play: `(monitor, wallpaper, silent)`. See `audio::plan`.
@@ -452,24 +530,52 @@ impl Shell {
         crate::types::audio_plan(&self.displays, &self.screens)
     }
 
+    /// The renderer processes the current monitors need. Spans do not apply in window mode,
+    /// where the renderer opens its own window.
+    fn jobs(&self) -> Vec<crate::types::SpanJob> {
+        let spans = if self.settings.window_mode { Vec::new() } else { self.spans.clone() };
+        crate::types::span_jobs(&self.audio_plan(), &spans)
+    }
+
+    /// What the backend calls the renderer that draws on monitor `name`: the monitor itself, or
+    /// all monitors of its span.
+    pub(crate) fn renderer_key(&self, name: &str) -> String {
+        self.jobs().into_iter().find(|job| job.screens.iter().any(|screen| screen == name)).map_or_else(|| name.to_string(), |job| job.key)
+    }
+
+    /// The connected monitors of a saved display group.
+    fn group_members(&self, group: usize) -> Vec<String> {
+        let Some(group) = self.settings.display_groups.get(group) else { return Vec::new() };
+        group.monitors.iter().filter(|name| self.displays.iter().any(|display| display.name == **name)).cloned().collect()
+    }
+
     /// Starts, restarts or stops the renderers so they match `screens` and the current
     /// settings. Cheap when nothing changed, so call it after any change that affects playback.
     pub(crate) fn sync_renderers(&mut self) {
-        let plan = self.audio_plan();
+        // A span ends when one of its monitors no longer plays something.
+        let screens = &self.screens;
+        self.spans.retain(|group| group.iter().all(|name| screens.iter().any(|(screen, _)| screen == name)));
+        let jobs = self.jobs();
         if self.displays_real {
             let mut failed: Vec<String> = Vec::new();
-            for (screen, wallpaper, silent) in &plan {
-                let Some(dir) = self.library[*wallpaper].dir.clone() else { continue };
-                let audio = self.overrides.get(&self.library[*wallpaper].key()).cloned().unwrap_or_default();
-                let args = self.settings.renderer_args(&audio, *silent, screen);
-                if let Err(error) = self.backend.ensure(screen, &dir, &args) {
+            for job in &jobs {
+                let Some(dir) = self.library[job.wallpaper].dir.clone() else { continue };
+                let audio = self.overrides.get(&self.library[job.wallpaper].key()).cloned().unwrap_or_default();
+                // A span takes the scaling of its first monitor.
+                let args = self.settings.renderer_args(&audio, job.silent, &job.screens[0]);
+                if let Err(error) = self.backend.ensure(&job.key, &dir, &args) {
                     self.status = format!("Could not start linux-wallpaperengine: {error}").into();
-                    failed.push(screen.clone());
+                    failed.extend(job.screens.iter().cloned());
                 }
             }
             self.screens.retain(|(screen, _)| !failed.contains(screen));
-            let running: Vec<String> = plan.into_iter().map(|(screen, _, _)| screen).filter(|s| !failed.contains(s)).collect();
+            let running: Vec<String> = jobs
+                .into_iter()
+                .filter(|job| !job.screens.iter().any(|screen| failed.contains(screen)))
+                .map(|job| job.key)
+                .collect();
             self.backend.retain(&running);
+            self.backend.set_paused(self.paused);
         }
         self.refresh_active();
     }
@@ -485,6 +591,21 @@ impl Shell {
             let key = wallpaper.key();
             self.meta.insert(key, meta::read(&dir));
         }
+        let wallpaper = &self.library[index];
+        if let (Some(dir), false) = (wallpaper.dir.clone(), self.properties.contains_key(&wallpaper.key())) {
+            self.properties.insert(wallpaper.key(), properties::read(&dir));
+        }
+    }
+
+    /// Sets one property of a wallpaper. A value equal to the author's default is not stored.
+    pub(crate) fn set_property(&mut self, wallpaper: &str, name: &str, value: String, default: &str) {
+        self.set_override(wallpaper, |o| {
+            if value == default {
+                o.properties.remove(name);
+            } else {
+                o.properties.insert(name.to_string(), value);
+            }
+        });
     }
 
     pub(crate) fn save_compat(&self) {
@@ -520,9 +641,10 @@ impl Shell {
             if self.compat.get(&key).is_some_and(|record| record.manual) {
                 continue;
             }
+            let renderer = self.renderer_key(&screen);
             let stderr: Vec<String> =
-                self.backend.log_lines_for(&screen).into_iter().filter(|l| l.is_error).map(|l| l.text).collect();
-            let exited = self.backend.has_exited(&screen);
+                self.backend.log_lines_for(&renderer).into_iter().filter(|l| l.is_error).map(|l| l.text).collect();
+            let exited = self.backend.has_exited(&renderer);
             if stderr.is_empty() && !exited {
                 continue;
             }
@@ -604,6 +726,8 @@ impl Shell {
 
     /// Stops every monitor. This also ends any running playlist.
     pub fn stop(&mut self) {
+        self.paused = false;
+        self.spans.clear();
         self.screens.clear();
         self.sync_renderers();
         self.backend.retain(&[]);
@@ -614,8 +738,12 @@ impl Shell {
 
     /// Stops one monitor and leaves the others playing.
     pub(crate) fn stop_screen(&mut self, name: &str) {
-        self.screens.retain(|(screen, _)| screen != name);
-        if name == self.target_name() {
+        // A stretched wallpaper is one renderer, so it stops on all of its monitors.
+        let group = self.spans.iter().find(|group| group.iter().any(|member| member == name)).cloned();
+        let group = group.unwrap_or_else(|| vec![name.to_string()]);
+        self.spans.retain(|span| !span.iter().any(|member| group.contains(member)));
+        self.screens.retain(|(screen, _)| !group.contains(screen));
+        if group.contains(&self.target_name()) {
             self.running = None;
             self.history.clear();
         }
@@ -623,7 +751,7 @@ impl Shell {
         self.status = if self.screens.is_empty() {
             "No active wallpaper".into()
         } else {
-            format!("Stopped {name}").into()
+            if group.len() > 1 { format!("Stopped {} monitors", group.len()) } else { format!("Stopped {name}") }.into()
         };
     }
 
@@ -647,6 +775,18 @@ impl Shell {
         if let Screens::One(display) = screens {
             self.set_target(display);
         }
+        let stretch = match screens {
+            Screens::Stretched => Some(self.displays.iter().map(|display| display.name.clone()).collect()),
+            Screens::Group(group) => Some(self.group_members(group)),
+            _ => None,
+        };
+        if let Some(names) = stretch {
+            // Only a wallpaper can be stretched; playlists are not offered it.
+            if let ApplyTarget::Wallpaper(index) = target {
+                self.stretch(names, index);
+            }
+            return;
+        }
         let all = screens == Screens::All;
         match target {
             ApplyTarget::Wallpaper(index) if all => self.apply_all(index),
@@ -655,7 +795,26 @@ impl Shell {
         }
     }
 
+    /// Shows one wallpaper stretched across `names` (one renderer with `--screen-span`).
+    fn stretch(&mut self, names: Vec<String>, index: usize) {
+        if names.len() < 2 {
+            self.status = "Stretching needs at least two connected monitors".into();
+            return;
+        }
+        self.assign_with(names, index, true);
+    }
+
     fn assign(&mut self, names: Vec<String>, index: usize) {
+        self.assign_with(names, index, false);
+    }
+
+    fn assign_with(&mut self, names: Vec<String>, index: usize, stretch: bool) {
+        self.paused = false;
+        // Whatever monitors get a new wallpaper leave the spans they were in.
+        self.spans.retain(|group| !group.iter().any(|member| names.contains(member)));
+        if stretch {
+            self.spans.push(names.clone());
+        }
         self.running = None;
         self.history.clear();
         for name in &names {
@@ -664,13 +823,19 @@ impl Shell {
         }
         let title = self.library[index].title.clone();
         let simulated = !self.displays_real || self.library[index].dir.is_none();
-        let place = if names.len() == 1 { names[0].clone() } else { format!("{} monitors", names.len()) };
+        let place = match names.len() {
+            1 => names[0].clone(),
+            _ if stretch => format!("{} monitors, stretched", names.len()),
+            n => format!("{n} monitors"),
+        };
         self.status = if simulated { format!("Simulated on {place}: {title}") } else { format!("{place}: {title}") }.into();
         let status = self.status.clone();
         self.sync_renderers();
         // `sync_renderers` replaces the status only when something failed to start.
         if !self.status.starts_with("Could not start") {
             self.status = status;
+            remember(&mut self.recent, self.library[index].key());
+            config::save("recent.json", &self.recent);
         }
     }
 
@@ -808,6 +973,13 @@ impl Shell {
             running: self.running.map(|run| run.playlist),
             now_playing: self.active.map(|i| self.library[i].title.clone()),
             can_step: self.running.is_some(),
+            muted: self.settings.mute_audio,
+            paused: self.paused,
+            recent: self
+                .recent
+                .iter()
+                .filter_map(|key| self.library.iter().find(|w| w.key() == *key).map(|w| (key.clone(), w.title.clone())))
+                .collect(),
         };
         if let Some(tray) = self.tray.as_mut() {
             tray.sync(state);
@@ -821,6 +993,23 @@ impl Shell {
             Command::Stop => self.stop(),
             Command::Next => self.step_playlist(Step::Next),
             Command::Previous => self.step_playlist(Step::Previous),
+            Command::TogglePause if self.active.is_some() => {
+                self.paused = !self.paused;
+                self.sync_renderers();
+            }
+            Command::ToggleMute => {
+                self.settings.mute_audio = !self.settings.mute_audio;
+                self.commit_playback();
+            }
+            Command::Random if !self.library.is_empty() => {
+                let all: Vec<usize> = (0..self.library.len()).collect();
+                self.apply(pick_other(&all, self.active));
+            }
+            Command::PlayRecent(key) => {
+                if let Some(index) = self.library.iter().position(|w| w.key() == key) {
+                    self.apply(index);
+                }
+            }
             _ => {}
         }
         self.sync_tray();
@@ -941,5 +1130,25 @@ impl Render for Shell {
             .children(status_bar)
             .children(logs)
             .children(backdrop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_list_is_newest_first_unique_and_capped() {
+        let mut recent = Vec::new();
+        for key in 0..MAX_RECENT + 2 {
+            remember(&mut recent, key.to_string());
+        }
+        assert_eq!(recent.len(), MAX_RECENT);
+        assert_eq!(recent[0], (MAX_RECENT + 1).to_string());
+
+        remember(&mut recent, "5".to_string());
+        assert_eq!(recent[0], "5");
+        assert_eq!(recent.iter().filter(|key| *key == "5").count(), 1);
+        assert_eq!(recent.len(), MAX_RECENT);
     }
 }

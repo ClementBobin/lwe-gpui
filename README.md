@@ -51,6 +51,15 @@ they produce against `linux-wallpaperengine --help`.
 On a distro other than NixOS, the GPU driver may not be found from the Nix shell
 (Vulkan errors at start-up). Run through nixGL.
 
+## Stretching across monitors
+
+Wallpaper > Apply menu > **Stretch across all** runs one `linux-wallpaperengine --screen-span A,B,...`
+process, so a single wallpaper covers several monitors. On the Displays page you can save a **display
+group** (two or more monitors); every group then has its own "Stretch: ..." entry in the Apply menu.
+Applying something else to one monitor of a stretched wallpaper ends the stretch for it, and Stop on
+one of them stops all of them. The span uses the scaling of its first monitor. The renderer needs
+`xdg-output` for this, so it works on Wayland only. Playlists are not stretched.
+
 ## Workshop
 
 - **Browsing** uses Steam's Web API. Get a free key at <https://steamcommunity.com/dev/apikey>
@@ -61,6 +70,23 @@ On a distro other than NixOS, the GPU driver may not be found from the Nix shell
 - **Optional**: set `"steam_user"` in `settings.json` to get a "Download with steamcmd" button. The account
   must own Wallpaper Engine and have logged in with `steamcmd +login <user>` once (no password prompt here).
   Files go to `~/.local/share/lwe-gpui/workshop`, which Installed also reads.
+
+## Wallpaper properties
+
+The details panel has a **Properties** block with what the wallpaper's author made adjustable: switches,
+sliders and drop-down lists. They are read from `general.properties` in the wallpaper's `project.json`,
+and a changed one is saved with the other per-wallpaper overrides in `overrides.json` and passed to
+the renderer as `--set-property name=value` (`1`/`0` for switches). A value equal to the author's
+default is not stored. Colors, text and texture properties are listed as not editable yet.
+
+## LED hardware
+
+With **Sync LEDs with the wallpaper** on (Settings > LED hardware), every RGB device that OpenRGB
+controls is set to the main color of the wallpaper on the target monitor each time it changes.
+The color is the most vivid one of the preview image, at full brightness. Start OpenRGB with its
+SDK server (Server tab > Start Server); the address is `led_host` / `led_port` in `settings.json`
+(127.0.0.1:6742 by default). Devices without a direct mode are skipped. This is one static color,
+not a live match with the animation.
 
 ## Audio
 
@@ -95,7 +121,8 @@ Right-click the tray icon:
 
 - **Open Wallpaper Engine** (left click does the same)
 - **Playlists**: hover to open a second menu and pick the playlist to start
-- **Previous / Next wallpaper** (while a playlist rotates), **Stop**
+- **Recent wallpapers**: the last eight applied, **Random wallpaper** (both use the selected monitor)
+- **Previous / Next wallpaper** (while a playlist rotates), **Pause** (freezes the renderers until you resume or apply something), **Stop**, **Mute**
 - **Quit**: exits the app and stops the wallpaper
 
 Turn this off with "Keep running in the tray" in Settings. `lwe-gpui --background` starts

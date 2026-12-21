@@ -18,32 +18,45 @@ pub fn slider(
     commit: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     const STEPS: usize = 20;
+    stepper(id, 0, f32::from(value.min(100)) / 100., width, STEPS, move |step, window, cx| set((step * 100 / STEPS) as u8, window, cx), commit)
+}
+
+/// A slider with `steps` stops. `fraction` (0 to 1) is where the knob sits, and `set` gets the
+/// number of the stop (0 to `steps`, at most 63). `instance` tells apart sliders that share an `id`.
+pub fn stepper(
+    id: &'static str,
+    instance: usize,
+    fraction: f32,
+    width: f32,
+    steps: usize,
+    set: impl Fn(usize, &mut Window, &mut App) + 'static,
+    commit: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let set = Rc::new(set);
     let commit = Rc::new(commit);
     let commit_outside = commit.clone();
 
-    let fill = width * f32::from(value.min(100)) / 100.;
+    let fill = width * fraction.clamp(0., 1.);
     let knob_left = (fill - 6.).clamp(0., width - 12.);
 
-    // Invisible columns on top of the bar: each one knows the value it stands for.
-    let hit_areas = (0..=STEPS).map(|step| {
-        let value = (step * 100 / STEPS) as u8;
+    // Invisible columns on top of the bar: each one knows the stop it stands for.
+    let hit_areas = (0..=steps).map(|step| {
         let on_down = set.clone();
         let on_drag = set.clone();
         div()
-            .id((id, step))
+            .id((id, instance * 64 + step))
             .h_full()
             .flex_1()
-            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| on_down(value, window, cx))
+            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| on_down(step, window, cx))
             .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
-                    on_drag(value, window, cx);
+                    on_drag(step, window, cx);
                 }
             })
     });
 
     div()
-        .id(id)
+        .id((id, 10_000 + instance))
         .relative()
         .w(px(width))
         .h(px(20.))

@@ -8,7 +8,9 @@ mod display;
 mod filter;
 mod page;
 mod playlist;
+pub mod properties;
 mod settings;
+mod span;
 mod wallpaper;
 mod workshop;
 
@@ -23,6 +25,8 @@ pub use filter::{
 };
 pub use page::Page;
 pub use playlist::{Playlist, PlaylistDraft, Running};
+pub use span::{DisplayGroup, Job as SpanJob};
+pub(crate) use span::jobs as span_jobs;
 pub use settings::{GridSize, Scaling, Settings, ThemeMode, parse_size};
 pub use wallpaper::{Wallpaper, WallpaperMeta};
 pub use workshop::{WorkshopItem, WorkshopSort, WorkshopState};

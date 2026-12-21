@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::types::Scaling;
@@ -13,6 +15,8 @@ pub struct WallpaperOverride {
     pub scaling: Option<Scaling>,
     pub disable_mouse: Option<bool>,
     pub disable_parallax: Option<bool>,
+    /// Wallpaper properties that differ from the author's defaults, by name, as `--set-property` takes them.
+    pub properties: BTreeMap<String, String>,
 }
 
 impl WallpaperOverride {

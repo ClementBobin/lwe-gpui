@@ -1,11 +1,14 @@
-use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, ElementId, FontWeight, Stateful, div, prelude::*, px, rgb};
 
 use crate::{
     app::{ApplyTarget, DetailsMenu, Shell},
     system::meta::format_size,
     theme,
-    types::{Compat, Scaling, WallpaperOverride},
-    ui::{artwork, close_button, fact_icon, icon, row, switch, tooltip},
+    types::{
+        Compat, Scaling, WallpaperOverride,
+        properties::{Kind, Property, bool_text, number_text},
+    },
+    ui::{artwork, close_button, fact_icon, icon, row, row_with, stepper, switch, tooltip},
 };
 
 /// A divider line between the blocks of the panel.
@@ -14,7 +17,7 @@ fn divider() -> Div {
 }
 
 /// A bordered selector button that opens an inline list.
-fn select(id: &'static str, open: bool, content: Div) -> Stateful<Div> {
+fn select(id: impl Into<ElementId>, open: bool, content: Div) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -186,6 +189,7 @@ impl Shell {
 
         let compat_block = self.compat_block(&key, cx);
         let settings_block = self.wallpaper_settings(index, &key, &overrides, cx);
+        let properties_block = self.properties_block(&key, &overrides, cx);
 
         div()
             .id("details-panel")
@@ -216,7 +220,8 @@ impl Shell {
                     .child(divider())
                     .child(compat_block)
                     .child(divider())
-                    .child(settings_block),
+                    .child(settings_block)
+                    .children(properties_block.map(|block| div().flex().flex_col().gap_3().child(divider()).child(block))),
             )
             .child(close)
     }
@@ -284,6 +289,161 @@ impl Shell {
             )
             .children(list)
             .children(findings)
+    }
+
+    /// The collapsible "Properties" block: what the wallpaper's author made adjustable. Each
+    /// change is stored in this wallpaper's overrides and passed with `--set-property`.
+    fn properties_block(&self, key: &str, current: &WallpaperOverride, cx: &mut Context<Self>) -> Option<Div> {
+        let found = self.properties.get(key)?;
+        if found.items.is_empty() && found.unsupported == 0 {
+            return None;
+        }
+        let header = div()
+            .id("properties-toggle")
+            .flex()
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(rgb(theme::muted()))
+                    .child(icon("sliders-horizontal", 14., theme::muted()))
+                    .child("Properties"),
+            )
+            .child(icon(if self.properties_open { "chevron-up" } else { "chevron-down" }, 14., theme::muted()))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.properties_open = !this.properties_open;
+                cx.notify();
+            }));
+        if !self.properties_open {
+            return Some(div().child(header));
+        }
+
+        let mut body = div().flex().flex_col().gap_3();
+        for (i, property) in found.items.iter().enumerate() {
+            body = body.child(self.property_row(i, property, key, current, cx));
+            if let (Kind::Combo { options, .. }, true) = (&property.kind, self.menu == Some(DetailsMenu::Property(i))) {
+                let chosen = current.properties.get(&property.key).cloned().unwrap_or_else(|| property.default_text());
+                body = body.child(
+                    div().flex().flex_col().p_1().rounded_lg().bg(rgb(theme::bg())).border_1().border_color(rgb(theme::line())).children(
+                        options.iter().enumerate().map(|(j, (label, value))| {
+                            let (wallpaper, name, value_to_set, default) =
+                                (key.to_string(), property.key.clone(), value.clone(), property.default_text());
+                            option(("property-option", j), *value == chosen, div().child(label.clone())).on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.set_property(&wallpaper, &name, value_to_set.clone(), &default);
+                                    this.menu = None;
+                                    this.commit_playback();
+                                    cx.notify();
+                                },
+                            ))
+                        }),
+                    ),
+                );
+            }
+        }
+        let note = (found.unsupported > 0).then(|| {
+            div().text_xs().text_color(rgb(theme::muted())).child(format!(
+                "{} more (colors, text, textures) cannot be edited here yet.",
+                found.unsupported
+            ))
+        });
+        let reset = (!current.properties.is_empty()).then(|| {
+            let key = key.to_string();
+            div()
+                .id("reset-properties")
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .h(px(32.))
+                .rounded_lg()
+                .cursor_pointer()
+                .text_color(rgb(theme::muted()))
+                .hover(|style| style.bg(rgb(theme::raised())).text_color(rgb(theme::fg())))
+                .child(icon("rotate-ccw", 14., theme::muted()))
+                .child("Reset Properties")
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_override(&key, |o| o.properties.clear());
+                    this.commit_playback();
+                    cx.notify();
+                }))
+        });
+        Some(div().flex().flex_col().gap_3().child(header).child(body).children(note).children(reset))
+    }
+
+    /// One property with the control that suits its kind.
+    fn property_row(&self, i: usize, property: &Property, key: &str, current: &WallpaperOverride, cx: &mut Context<Self>) -> Div {
+        let label = div().min_w_0().truncate().child(property.label.clone());
+        let stored = current.properties.get(&property.key).cloned();
+        let default = property.default_text();
+        let (wallpaper, name) = (key.to_string(), property.key.clone());
+        match &property.kind {
+            Kind::Bool { .. } => {
+                let on = stored.as_deref().unwrap_or(&default) == "1";
+                row_with(label, switch(("property-switch", i), on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_property(&wallpaper, &name, bool_text(!on), &default);
+                    this.commit_playback();
+                    cx.notify();
+                })))
+            }
+            Kind::Slider { min, max, step, .. } => {
+                let (min, max, step) = (*min, *max, *step);
+                let value = stored.as_deref().unwrap_or(&default).parse::<f64>().unwrap_or(min).clamp(min, max);
+                let steps = (((max - min) / step).round() as usize).clamp(1, 50);
+                let fraction = if max > min { ((value - min) / (max - min)) as f32 } else { 0. };
+                let (on_set, on_commit) = (cx.entity(), cx.entity());
+                let (set_wallpaper, set_name, set_default) = (wallpaper, name, default);
+                let control = stepper(
+                    "property-slider",
+                    i,
+                    fraction,
+                    104.,
+                    steps,
+                    move |stop, _, app| {
+                        // The stop's position, rounded to the author's step.
+                        let raw = min + (max - min) * stop as f64 / steps as f64;
+                        let snapped = (min + ((raw - min) / step).round() * step).clamp(min, max);
+                        on_set.update(app, |this, cx| {
+                            this.set_property(&set_wallpaper, &set_name, number_text(snapped), &set_default);
+                            cx.notify();
+                        });
+                    },
+                    move |_, app| {
+                        on_commit.update(app, |this, cx| {
+                            this.commit_playback();
+                            cx.notify();
+                        });
+                    },
+                );
+                row_with(
+                    label,
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(control)
+                        .child(div().w(px(44.)).flex_none().text_right().child(number_text(value))),
+                )
+            }
+            Kind::Combo { options, .. } => {
+                let chosen = stored.unwrap_or(default);
+                let text = options.iter().find(|(_, value)| *value == chosen).map_or(chosen.clone(), |(label, _)| label.clone());
+                let open = self.menu == Some(DetailsMenu::Property(i));
+                row_with(
+                    label,
+                    select(("property-select", i), open, div().max_w(px(120.)).truncate().child(text)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.menu = if this.menu == Some(DetailsMenu::Property(i)) { None } else { Some(DetailsMenu::Property(i)) };
+                            cx.notify();
+                        },
+                    )),
+                )
+            }
+        }
     }
 
     /// The collapsible "Settings" block: this wallpaper's overrides of the global settings.
