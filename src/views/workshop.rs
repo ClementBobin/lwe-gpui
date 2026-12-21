@@ -66,7 +66,7 @@ impl Shell {
             .border_2()
             .border_color(rgb(if selected { theme::fg() } else { theme::bg() }))
             .cursor_pointer()
-            .child(picture(item.preview.as_deref(), index))
+            .child(picture(item.preview.as_deref(), index, self.settings.animate_previews))
             .child(
                 div()
                     .absolute()
@@ -149,7 +149,7 @@ impl Shell {
                             .flex_none()
                             .rounded_lg()
                             .overflow_hidden()
-                            .child(picture(item.preview.as_deref(), index)),
+                            .child(picture(item.preview.as_deref(), index, self.settings.animate_previews)),
                     )
                     .child(div().text_lg().font_weight(FontWeight::BOLD).child(item.title.clone()))
                     .children(apply)

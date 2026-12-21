@@ -36,7 +36,7 @@ impl Shell {
             .border_2()
             .border_color(if selected { rgb(theme::accent()).into() } else { hsla(0., 0., 0., 0.) })
             .cursor_pointer()
-            .child(artwork(wallpaper, index))
+            .child(artwork(wallpaper, index, self.settings.animate_previews))
             .child(
                 div()
                     .absolute()

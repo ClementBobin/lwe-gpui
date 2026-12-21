@@ -68,7 +68,7 @@ impl Shell {
             .flex_none()
             .rounded_xl()
             .overflow_hidden()
-            .child(artwork(wallpaper, index));
+            .child(artwork(wallpaper, index, self.settings.animate_previews));
 
         // Outside the scrolling part, so it stays put whatever the scroll position.
         let close = close_button("close").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

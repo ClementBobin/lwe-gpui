@@ -5,16 +5,16 @@ use gpui::{AnyElement, ObjectFit, StyledImage, div, hsla, img, linear_color_stop
 use crate::types::Wallpaper;
 
 /// An image file, or a gradient (colored by `seed`) when there is none.
-pub fn picture(path: Option<&Path>, seed: usize) -> AnyElement {
+pub fn picture(path: Option<&Path>, seed: usize, animate: bool) -> AnyElement {
     match path {
-        // The id matters: gpui only advances the frames of an animated image (GIF) when the
-        // image has an element id to keep its frame counter under. Only the images that are
-        // being painted animate, so cards scrolled out of view cost nothing.
-        Some(path) => img(path.to_path_buf())
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .id(("preview", seed))
-            .into_any_element(),
+        Some(path) => {
+            let image = img(path.to_path_buf()).size_full().object_fit(ObjectFit::Cover);
+            // The id matters: gpui only advances the frames of an animated image (GIF) when
+            // the image has an element id to keep its frame counter under, so without one the
+            // first frame stays. Only the images being painted animate, so cards scrolled out
+            // of view cost nothing.
+            if animate { image.id(("preview", seed)).into_any_element() } else { image.into_any_element() }
+        }
         None => {
             let hue = (seed as f32 * 0.137).fract();
             div()
@@ -30,6 +30,6 @@ pub fn picture(path: Option<&Path>, seed: usize) -> AnyElement {
 }
 
 /// The wallpaper's preview image, or a gradient when it has none.
-pub fn artwork(wallpaper: &Wallpaper, index: usize) -> AnyElement {
-    picture(wallpaper.preview.as_deref(), index)
+pub fn artwork(wallpaper: &Wallpaper, index: usize, animate: bool) -> AnyElement {
+    picture(wallpaper.preview.as_deref(), index, animate)
 }

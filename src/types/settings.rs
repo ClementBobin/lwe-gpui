@@ -111,6 +111,8 @@ pub struct Settings {
     pub show_status_bar: bool,
     /// The colored compatibility dot on wallpaper cards.
     pub show_compat_dot: bool,
+    /// Play animated (GIF) previews; off shows their first frame.
+    pub animate_previews: bool,
     /// Keep the app alive in the system tray when the window is closed.
     pub run_in_background: bool,
     /// Show a tray icon at all. Read when the app starts.
@@ -150,6 +152,7 @@ impl Default for Settings {
             disable_particles: false,
             show_status_bar: true,
             show_compat_dot: true,
+            animate_previews: true,
             run_in_background: true,
             tray_enabled: true,
             launch_on_startup: false,

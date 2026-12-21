@@ -33,7 +33,7 @@ impl Shell {
             .map(|(i, display)| {
                 let wallpaper = self.wallpaper_on(&display.name);
                 let body = match wallpaper {
-                    Some(index) => artwork(&self.library[index], index),
+                    Some(index) => artwork(&self.library[index], index, self.settings.animate_previews),
                     None => div()
                         .size_full()
                         .flex()

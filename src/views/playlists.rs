@@ -106,7 +106,7 @@ impl Shell {
                 .overflow_hidden()
                 .border_1()
                 .border_color(rgb(theme::line()))
-                .child(artwork(&self.library[i], i))
+                .child(artwork(&self.library[i], i, self.settings.animate_previews))
         });
         // The mouse wheel over the row moves it sideways (GPUI turns the vertical wheel into a
         // horizontal scroll on a row that only scrolls horizontally); the arrows page it.

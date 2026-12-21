@@ -33,7 +33,7 @@ impl Shell {
             .border_2()
             .border_color(rgb(if selected { theme::fg() } else { theme::bg() }))
             .cursor_pointer()
-            .child(artwork(wallpaper, index))
+            .child(artwork(wallpaper, index, self.settings.animate_previews))
             .child(
                 div()
                     .absolute()
