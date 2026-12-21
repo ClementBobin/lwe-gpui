@@ -68,23 +68,6 @@ impl Shell {
             .flex_none()
             .rounded_xl()
             .overflow_hidden()
-<<<<<<< HEAD
-            .child(artwork(wallpaper, index))
-            .child(
-                div().absolute().top_2().right_2().child(
-                    icon_button("close", "x")
-                        .size(px(28.))
-                        .rounded_full()
-                        .bg(hsla(0., 0., 0., 0.55))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.selected = None;
-                            this.menu = None;
-                            this.popup = None;
-                            cx.notify();
-                        })),
-                ),
-            );
-=======
             .child(artwork(wallpaper, index));
 
         // Outside the scrolling part, so it stays put whatever the scroll position.
@@ -95,7 +78,6 @@ impl Shell {
             this.uninstall_armed = None;
             cx.notify();
         }));
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
 
         let title = div()
             .flex()
@@ -103,9 +85,6 @@ impl Shell {
             .child(div().text_lg().font_weight(FontWeight::BOLD).child(wallpaper.title.clone()))
             .child(div().text_color(rgb(theme::muted())).child(format!("by {}", wallpaper.author)));
 
-<<<<<<< HEAD
-        // Apply with its monitor chevron, and Stop.
-=======
         // Uninstall: the first press arms it (the icon turns red), the second one deletes the folder.
         // Placeholder wallpapers have no folder, so they get no button.
         let armed = self.uninstall_armed.as_deref() == Some(key.as_str());
@@ -139,7 +118,6 @@ impl Shell {
         });
 
         // Apply with its monitor chevron, Stop and Uninstall.
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
         let apply_row = div()
             .flex()
             .gap_1()
@@ -167,12 +145,8 @@ impl Shell {
                         }
                         cx.notify();
                     })),
-<<<<<<< HEAD
-            );
-=======
             )
             .children(uninstall);
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
 
         // Type / Resolution / Size.
         let mut kind = wallpaper.kind.clone();
@@ -222,19 +196,6 @@ impl Shell {
             .flex_col()
             .bg(rgb(theme::card()))
             .border_l_1()
-<<<<<<< HEAD
-            .border_color(rgb(theme::LINE))
-            .child(cover)
-            .child(title)
-            .child(apply_row)
-            .child(divider())
-            .child(facts)
-            .children(tags_block)
-            .child(divider())
-            .child(compat_block)
-            .child(divider())
-            .child(settings_block)
-=======
             .border_color(rgb(theme::line()))
             .child(
                 div()
@@ -258,7 +219,6 @@ impl Shell {
                     .child(settings_block),
             )
             .child(close)
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     }
 
     /// The Compatibility row: a status selector and, for automatic results, what was found.

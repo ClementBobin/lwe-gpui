@@ -75,16 +75,13 @@ pub const WORKSHOP_TAGS: [&str; 24] = [
 ];
 
 /// Resolution tags offered in the Workshop menu.
-pub const WORKSHOP_RESOLUTIONS: [&str; 7] = [
+pub const WORKSHOP_RESOLUTIONS: [&str; 25] = [
     "Standard Definition",
     "1280 x 720",
     "1366 x 768",
     "1920 x 1080",
     "2560 x 1440",
     "3840 x 2160",
-<<<<<<< HEAD
-    "Other resolution",
-=======
     "Ultrawide Standard Definition",
     "Ultrawide 2560 x 1080",
     "Ultrawide 3440 x 1440",
@@ -104,7 +101,6 @@ pub const WORKSHOP_RESOLUTIONS: [&str; 7] = [
     "Portrait 2160 x 3840",
     "Other resolution",
     "Dynamic resolution",
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
 ];
 
 /// True for tags that already have their own category, so the Tags list leaves them out.

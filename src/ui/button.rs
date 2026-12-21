@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-use gpui::{Div, ElementId, SharedString, Stateful, div, prelude::*, px, rgb};
-=======
 use gpui::{Div, ElementId, SharedString, Stateful, div, hsla, prelude::*, px, rgb};
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
 
 use crate::{theme, ui::icon};
 
@@ -105,9 +101,5 @@ pub fn pill(
         .hover(|style| style.bg(rgb(theme::raised())))
         .child(icon(icon_name, 14., color))
         .child(label.into())
-<<<<<<< HEAD
-        .children(chevron.then(|| icon("chevron-down", 13., theme::MUTED)))
-=======
         .children(chevron.then(|| icon("chevron-down", 13., theme::muted())))
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
 }

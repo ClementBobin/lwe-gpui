@@ -10,11 +10,7 @@ use crate::{
     types::{
         AgeRating, FilterGroup, KINDS, WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopSort, kind_label, normalize,
     },
-<<<<<<< HEAD
-    ui::{button, edit_text, fact, heading, picture, text_field},
-=======
     ui::{button, close_button, edit_text, fact, heading, picture, text_field},
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     views::filters::{FilterOption, FilterSection},
 };
 
@@ -164,17 +160,6 @@ impl Shell {
                     .child(fact("Tags", item.tags.join(", ")))
                     .child(div().text_color(rgb(theme::muted())).child(description)),
             )
-<<<<<<< HEAD
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child(item.title.clone()))
-            .children(apply)
-            .child(open)
-            .children(download)
-            .children(self.workshop.notice.clone().map(|notice| div().text_color(rgb(theme::MUTED)).child(notice)))
-            .child(fact("Subscribers", item.subscribers.to_string()))
-            .child(fact("Tags", item.tags.join(", ")))
-            .child(div().text_color(rgb(theme::MUTED)).child(description))
-=======
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
             .child(close)
     }
 

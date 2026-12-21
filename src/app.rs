@@ -9,12 +9,8 @@ use std::{
 };
 
 use gpui::{
-<<<<<<< HEAD
-    ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, deferred, div, linear_color_stop,
-=======
     ScrollHandle,
     ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, WindowAppearance, deferred, div, linear_color_stop,
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     linear_gradient, prelude::*, rgb,
 };
 
@@ -30,11 +26,7 @@ use crate::{
     theme,
     types::{
         Command, Compat, CompatRecord, Display, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
-<<<<<<< HEAD
-        Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
-=======
         ThemeMode, Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     },
 };
 
@@ -48,24 +40,18 @@ pub struct Shell {
     pub(crate) selected: Option<usize>,
     /// Search text, sort order and sort direction of the Installed screen.
     pub(crate) library_query: String,
-<<<<<<< HEAD
-=======
     /// The part of `library_query` that has been applied: it follows the typed text after a short pause.
     pub(crate) library_applied: String,
     /// Counts keystrokes in the search boxes, so only the last one of a burst runs the search.
     pub(crate) search_epoch: u64,
     /// The wallpaper whose Uninstall button was pressed once and now waits for a second press.
     pub(crate) uninstall_armed: Option<String>,
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     pub(crate) library_sort: LibrarySort,
     pub(crate) sort_desc: bool,
     /// The menu that floats over the page (filters, sort, or an Apply monitor list).
     pub(crate) popup: Option<Popup>,
-<<<<<<< HEAD
-=======
     /// Horizontal scroll position of each playlist's wallpaper row, by playlist position.
     pub(crate) playlist_scrolls: RefCell<Vec<ScrollHandle>>,
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     /// True while a background thread reads the size and resolution of every wallpaper.
     pub(crate) meta_loading: bool,
     /// Whether the renderer log window is open.
@@ -150,8 +136,6 @@ pub enum Popup {
     Sort,
     /// The monitor list behind the chevron of an Apply button.
     Apply(ApplyTarget),
-<<<<<<< HEAD
-=======
     /// A drop-down of the Settings page.
     Setting(SettingMenu),
     /// The Edit / Delete menu behind the three dots of a playlist.
@@ -164,7 +148,6 @@ pub enum SettingMenu {
     Fps,
     Scaling,
     Theme,
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
 }
 
 /// Which way to move in a rotating playlist.
@@ -197,11 +180,6 @@ impl Shell {
             filters: Filters::default(),
             selected: None,
             library_query: String::new(),
-<<<<<<< HEAD
-            library_sort: LibrarySort::Name,
-            sort_desc: false,
-            popup: None,
-=======
             library_applied: String::new(),
             search_epoch: 0,
             uninstall_armed: None,
@@ -209,7 +187,6 @@ impl Shell {
             sort_desc: false,
             popup: None,
             playlist_scrolls: RefCell::new(Vec::new()),
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
             meta_loading: false,
             show_logs: false,
             screens: Vec::new(),
@@ -502,10 +479,7 @@ impl Shell {
         self.selected = Some(index);
         self.menu = None;
         self.popup = None;
-<<<<<<< HEAD
-=======
         self.uninstall_armed = None;
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
         let wallpaper = &self.library[index];
         if let (Some(dir), false) = (wallpaper.dir.clone(), self.meta.contains_key(&wallpaper.key())) {
             let key = wallpaper.key();

@@ -4,11 +4,7 @@ use gpui::{
 };
 
 use crate::{
-<<<<<<< HEAD
-    app::{ApplyTarget, Shell},
-=======
     app::{ApplyTarget, Popup, Shell},
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     theme,
     ui::{artwork, danger_button, heading, icon, icon_button, popup_item, primary_button},
 };
@@ -234,55 +230,10 @@ impl Shell {
             .overflow_hidden()
             .bg(rgb(theme::card()))
             .border_1()
-<<<<<<< HEAD
-            .border_color(rgb(if running { theme::ACCENT } else { theme::LINE }))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_lg().child(playlist.name.clone()))
-                            .child(meta),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(if running {
-                                danger_button(("play", index), Some("square"), "Stop")
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.stop();
-                                        cx.notify();
-                                    }))
-                                    .into_any_element()
-                            } else {
-                                self.apply_button(ApplyTarget::Playlist(index), cx).into_any_element()
-                            })
-                            .child(icon_button(("edit", index), "pencil").on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.edit_playlist(index);
-                                    cx.notify();
-                                },
-                            )))
-                            .child(icon_button(("delete", index), "trash").on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.delete_playlist(index);
-                                    cx.notify();
-                                },
-                            ))),
-                    ),
-            )
-            .child(div().flex().gap_2().children(thumbnails))
-=======
             .border_color(rgb(if running { theme::accent() } else { theme::line() }))
             .child(header)
             .child(div().h(px(1.)).w_full().bg(rgb(theme::line())))
             .child(row)
->>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     }
 
     fn playlist_list(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
