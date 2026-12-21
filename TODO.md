@@ -1,0 +1,19 @@
+- [] Mass Unsubscribe
+- [] Theme preset
+- [] Workshop
+- [] UX/UI
+- [] Status bar
+- [] Transition?
+- [] start execute random wallpaper/playlist or specify wallpaper/playlist
+- [] screensaver?
+- [] LED Hardware Support
+- [] Fine-Tuned Control
+- [] Display split/group
+- [] clone single wallpaper/stetch single wallpaper/wallpaper per display?
+- [] advance details options
+
+# System tray:
+- [] random wallpaper (system tray)
+- [] recent wallpaper
+- [] mute
+- [] pause
