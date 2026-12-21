@@ -14,6 +14,7 @@
 - [] hidden wallpaper like on steam for games?
 - [] list wallpaper propreties and allow users to change them
 - [] manual asset folder
+- [] wallpaper media engine
 
 # System tray:
 - [] random wallpaper (system tray)
