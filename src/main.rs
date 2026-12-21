@@ -28,7 +28,7 @@ use gpui::{
     App, Bounds, Entity, QuitMode, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
 };
 
-use crate::{app::Shell, assets::Assets, system::tray::Tray, types::Command};
+use crate::{app::Shell, assets::Assets, system::tray::Tray, types::{Command, Settings}};
 
 /// Opens the window on the existing `Shell`, so closing and reopening keeps all state.
 fn open_main_window(shell: Entity<Shell>, cx: &mut App) {
@@ -54,7 +54,7 @@ fn show_window(shell: &Entity<Shell>, cx: &mut App) {
 fn main() {
     let (commands, receiver) = async_channel::unbounded::<Command>();
     // Started before the window, so we know whether closing the window may keep the app alive.
-    let tray = Tray::start(commands);
+    let tray = Settings::load().tray_enabled.then(|| Tray::start(commands)).flatten();
     let in_tray = tray.is_some();
     // `--background` starts in the tray without a window (for autostart).
     let start_hidden = in_tray && std::env::args().any(|arg| arg == "--background");

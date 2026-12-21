@@ -81,8 +81,8 @@ impl Shell {
                         .rounded_md()
                         .cursor_pointer()
                         .text_xs()
-                        .hover(|style| style.bg(rgb(theme::RAISED)))
-                        .child(icon("x", 12., theme::FG))
+                        .hover(|style| style.bg(rgb(theme::raised())))
+                        .child(icon("x", 12., theme::fg()))
                         .child("Clear All")
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.current_filters_mut().clear();
@@ -111,7 +111,7 @@ impl Shell {
                     .flex_col()
                     .flex_none()
                     .border_t_1()
-                    .border_color(rgb(theme::LINE))
+                    .border_color(rgb(theme::line()))
                     .pb_1()
                     .child(
                         div()
@@ -149,9 +149,9 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .rounded_xl()
-                    .bg(rgb(theme::CARD))
+                    .bg(rgb(theme::card()))
                     .border_1()
-                    .border_color(rgb(theme::LINE))
+                    .border_color(rgb(theme::line()))
                     .child(header)
                     .children(blocks),
             )
@@ -203,7 +203,7 @@ impl Shell {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(icon("arrow-up-down", 14., theme::MUTED))
+                        .child(icon("arrow-up-down", 14., theme::muted()))
                         .child(if desc { "Descending" } else { "Ascending" }),
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -224,9 +224,9 @@ impl Shell {
                     .gap_1()
                     .p_1()
                     .rounded_xl()
-                    .bg(rgb(theme::CARD))
+                    .bg(rgb(theme::card()))
                     .border_1()
-                    .border_color(rgb(theme::LINE))
+                    .border_color(rgb(theme::line()))
                     .child(div().h(px(28.)).flex().items_center().px_3().child(popup_label("SORT BY")))
                     .child(popup_rule())
                     .children(items)

@@ -10,8 +10,8 @@ impl Shell {
     /// Target monitor and active wallpaper on the left; logs and mute on the right.
     pub(crate) fn status_bar(&self, cx: &mut Context<Self>) -> Div {
         let (dot, label) = match self.active {
-            Some(index) => (theme::GREEN, self.library[index].title.clone()),
-            None => (theme::MUTED, self.status.to_string()),
+            Some(index) => (theme::green(), self.library[index].title.clone()),
+            None => (theme::muted(), self.status.to_string()),
         };
         let left = div()
             .flex()
@@ -23,10 +23,10 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon("monitor", 14., theme::MUTED))
+                    .child(icon("monitor", 14., theme::muted()))
                     .child(self.target_name()),
             )
-            .child(div().w(px(1.)).h(px(14.)).bg(rgb(theme::LINE)))
+            .child(div().w(px(1.)).h(px(14.)).bg(rgb(theme::line())))
             .child(
                 div()
                     .flex()
@@ -71,11 +71,11 @@ impl Shell {
             .items_center()
             .justify_between()
             .px_3()
-            .bg(rgb(theme::CARD))
+            .bg(rgb(theme::card()))
             .border_t_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(rgb(theme::line()))
             .text_xs()
-            .text_color(rgb(theme::MUTED))
+            .text_color(rgb(theme::muted()))
             .child(left)
             .child(right)
     }

@@ -10,7 +10,7 @@ use crate::{
 
 /// A divider line between the blocks of the panel.
 fn divider() -> Div {
-    div().h(px(1.)).w_full().flex_none().bg(rgb(theme::LINE))
+    div().h(px(1.)).w_full().flex_none().bg(rgb(theme::line()))
 }
 
 /// A bordered selector button that opens an inline list.
@@ -24,12 +24,12 @@ fn select(id: &'static str, open: bool, content: Div) -> Stateful<Div> {
         .px_3()
         .rounded_lg()
         .border_1()
-        .border_color(rgb(if open { theme::ACCENT } else { theme::LINE }))
-        .bg(rgb(theme::BG))
+        .border_color(rgb(if open { theme::accent() } else { theme::line() }))
+        .bg(rgb(theme::bg()))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::RAISED)))
+        .hover(|style| style.bg(rgb(theme::raised())))
         .child(content)
-        .child(icon(if open { "chevron-up" } else { "chevron-down" }, 13., theme::MUTED))
+        .child(icon(if open { "chevron-up" } else { "chevron-down" }, 13., theme::muted()))
 }
 
 /// One line of an inline list.
@@ -44,9 +44,9 @@ fn option(id: (&'static str, usize), selected: bool, content: Div) -> Stateful<D
         .h(px(30.))
         .rounded_md()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::RAISED)))
+        .hover(|style| style.bg(rgb(theme::raised())))
         .child(content)
-        .children(selected.then(|| icon("check", 13., theme::ACCENT)))
+        .children(selected.then(|| icon("check", 13., theme::accent())))
 }
 
 fn dot(color: u32) -> Div {
@@ -83,7 +83,7 @@ impl Shell {
             .flex()
             .flex_col()
             .child(div().text_lg().font_weight(FontWeight::BOLD).child(wallpaper.title.clone()))
-            .child(div().text_color(rgb(theme::MUTED)).child(format!("by {}", wallpaper.author)));
+            .child(div().text_color(rgb(theme::muted())).child(format!("by {}", wallpaper.author)));
 
         // Uninstall: the first press arms it (the icon turns red), the second one deletes the folder.
         // Placeholder wallpapers have no folder, so they get no button.
@@ -98,11 +98,11 @@ impl Shell {
                 .justify_center()
                 .rounded_lg()
                 .border_1()
-                .border_color(rgb(if armed { 0x5a2630 } else { theme::LINE }))
-                .bg(rgb(if armed { 0x2a1519 } else { theme::CARD }))
+                .border_color(rgb(if armed { theme::red_border() } else { theme::line() }))
+                .bg(rgb(if armed { theme::red_bg() } else { theme::card() }))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::RAISED)))
-                .child(icon("trash", 14., if armed { theme::RED } else { theme::MUTED }))
+                .hover(|style| style.bg(rgb(theme::raised())))
+                .child(icon("trash", 14., if armed { theme::red() } else { theme::muted() }))
                 .tooltip(tooltip(if armed { "Click again to delete the files" } else { "Uninstall" }))
                 .on_click(cx.listener({
                     let key = key.clone();
@@ -132,10 +132,10 @@ impl Shell {
                     .justify_center()
                     .rounded_lg()
                     .border_1()
-                    .border_color(rgb(if playing_anywhere { 0x5a2630 } else { theme::LINE }))
+                    .border_color(rgb(if playing_anywhere { theme::red_border() } else { theme::line() }))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::RAISED)))
-                    .child(icon("square", 14., if playing_anywhere { theme::RED } else { theme::MUTED }))
+                    .hover(|style| style.bg(rgb(theme::raised())))
+                    .child(icon("square", 14., if playing_anywhere { theme::red() } else { theme::muted() }))
                     .tooltip(tooltip("Stop"))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let screens: Vec<String> =
@@ -169,16 +169,16 @@ impl Shell {
         // Tags as chips.
         let tags: Vec<&str> = wallpaper.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
         let tags_block = (!tags.is_empty()).then(|| {
-            div().flex().flex_col().gap_2().child(div().text_color(rgb(theme::MUTED)).child("Tags")).child(
+            div().flex().flex_col().gap_2().child(div().text_color(rgb(theme::muted())).child("Tags")).child(
                 div().flex().flex_wrap().gap_1().children(tags.into_iter().map(|tag| {
                     div()
                         .px_2()
                         .py_0p5()
                         .rounded_full()
                         .text_xs()
-                        .bg(rgb(theme::RAISED))
+                        .bg(rgb(theme::raised()))
                         .border_1()
-                        .border_color(rgb(theme::LINE))
+                        .border_color(rgb(theme::line()))
                         .child(tag.to_string())
                 })),
             )
@@ -194,9 +194,9 @@ impl Shell {
             .flex_none()
             .flex()
             .flex_col()
-            .bg(rgb(theme::CARD))
+            .bg(rgb(theme::card()))
             .border_l_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(rgb(theme::line()))
             .child(
                 div()
                     .id("details-scroll")
@@ -238,7 +238,7 @@ impl Shell {
         }));
 
         let list = open.then(|| {
-            div().flex().flex_col().p_1().rounded_lg().bg(rgb(theme::BG)).border_1().border_color(rgb(theme::LINE)).children(
+            div().flex().flex_col().p_1().rounded_lg().bg(rgb(theme::bg())).border_1().border_color(rgb(theme::line())).children(
                 Compat::ALL.iter().enumerate().map(|(i, &option_status)| {
                     let key = key.to_string();
                     option(
@@ -257,7 +257,7 @@ impl Shell {
 
         // What the automatic test found, so the status is not a mystery.
         let findings = record.filter(|r| !r.manual && !r.errors.is_empty()).map(|r| {
-            div().flex().flex_col().gap_1().text_xs().text_color(rgb(theme::MUTED)).children(
+            div().flex().flex_col().gap_1().text_xs().text_color(rgb(theme::muted())).children(
                 r.errors.iter().take(3).map(|line| div().truncate().child(line.clone())),
             )
         });
@@ -276,8 +276,8 @@ impl Shell {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_color(rgb(theme::MUTED))
-                            .child(icon("shield-check", 14., theme::MUTED))
+                            .text_color(rgb(theme::muted()))
+                            .child(icon("shield-check", 14., theme::muted()))
                             .child("Compatibility"),
                     )
                     .child(selector),
@@ -307,11 +307,11 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_color(rgb(theme::MUTED))
-                    .child(icon("settings", 14., theme::MUTED))
+                    .text_color(rgb(theme::muted()))
+                    .child(icon("settings", 14., theme::muted()))
                     .child("Settings"),
             )
-            .child(icon(if self.settings_open { "chevron-up" } else { "chevron-down" }, 14., theme::MUTED))
+            .child(icon(if self.settings_open { "chevron-up" } else { "chevron-down" }, 14., theme::muted()))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.settings_open = !this.settings_open;
                 cx.notify();
@@ -341,7 +341,7 @@ impl Shell {
             },
         ));
         let scaling_list = scaling_open.then(|| {
-            div().flex().flex_col().p_1().rounded_lg().bg(rgb(theme::BG)).border_1().border_color(rgb(theme::LINE)).children(
+            div().flex().flex_col().p_1().rounded_lg().bg(rgb(theme::bg())).border_1().border_color(rgb(theme::line())).children(
                 Scaling::ALL.iter().enumerate().map(|(i, &choice)| {
                     let key = key.to_string();
                     option(("scaling-option", i), choice == scaling, div().child(choice.label())).on_click(cx.listener(
@@ -376,7 +376,7 @@ impl Shell {
                         .flex_none()
                         .whitespace_nowrap()
                         .text_right()
-                        .text_color(rgb(if current.volume.is_some() { theme::FG } else { theme::MUTED }))
+                        .text_color(rgb(if current.volume.is_some() { theme::fg() } else { theme::muted() }))
                         .child(format!("{volume}%")),
                 ),
         );
@@ -386,7 +386,7 @@ impl Shell {
         let showing: Vec<&(String, usize, bool)> = plan.iter().filter(|(_, w, _)| *w == index).collect();
         let shared = (showing.len() > 1).then(|| {
             let owner = showing.iter().find(|(_, _, silent)| !silent).map(|(name, _, _)| name.clone()).unwrap_or_default();
-            div().text_xs().text_color(rgb(theme::MUTED)).child(format!(
+            div().text_xs().text_color(rgb(theme::muted())).child(format!(
                 "Playing on {} monitors. Only {owner} has sound, so it is not doubled.",
                 showing.len()
             ))
@@ -403,9 +403,9 @@ impl Shell {
                 .h(px(32.))
                 .rounded_lg()
                 .cursor_pointer()
-                .text_color(rgb(theme::MUTED))
-                .hover(|style| style.bg(rgb(theme::RAISED)).text_color(rgb(theme::FG)))
-                .child(icon("rotate-ccw", 14., theme::MUTED))
+                .text_color(rgb(theme::muted()))
+                .hover(|style| style.bg(rgb(theme::raised())).text_color(rgb(theme::fg())))
+                .child(icon("rotate-ccw", 14., theme::muted()))
                 .child("Reset to Global Defaults")
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.overrides.remove(&key);
@@ -422,7 +422,7 @@ impl Shell {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::MUTED))
+                    .text_color(rgb(theme::muted()))
                     .child("Override global settings for this wallpaper. Unset values use global defaults."),
             )
             .child(row("Scaling", scaling_select))

@@ -21,12 +21,12 @@ impl Shell {
             .gap_3()
             .p_3()
             .rounded_lg()
-            .bg(rgb(theme::BG))
+            .bg(rgb(theme::bg()))
             .border_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(rgb(theme::line()))
             .text_xs()
             .font_family("monospace")
-            .text_color(rgb(theme::MUTED))
+            .text_color(rgb(theme::muted()))
             .child(
                 div().flex_1().min_w_0().child(if command.is_empty() {
                     format!("No renderer is running on {target}.")
@@ -46,15 +46,15 @@ impl Shell {
             .overflow_y_scroll()
             .p_3()
             .rounded_lg()
-            .bg(rgb(theme::BG))
+            .bg(rgb(theme::bg()))
             .border_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(rgb(theme::line()))
             .text_xs()
             .font_family("monospace")
             .flex()
             .flex_col()
             .children(lines.into_iter().map(|line| {
-                let color = if line.is_error { theme::AMBER } else { theme::FG };
+                let color = if line.is_error { theme::amber() } else { theme::fg() };
                 let tag = if line.is_error { "[stderr]" } else { "[stdout]" };
                 div().text_color(rgb(color)).child(format!("{tag} {}", line.text))
             }));
@@ -68,9 +68,9 @@ impl Shell {
             .gap_3()
             .p_5()
             .rounded_xl()
-            .bg(rgb(theme::CARD))
+            .bg(rgb(theme::card()))
             .border_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(rgb(theme::line()))
             // Clicks inside the panel must not reach the backdrop.
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -83,7 +83,7 @@ impl Shell {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(icon("terminal", 18., theme::FG))
+                            .child(icon("terminal", 18., theme::fg()))
                             .child(
                                 div()
                                     .text_lg()
@@ -98,7 +98,7 @@ impl Shell {
                         },
                     ))),
             )
-            .child(div().text_color(rgb(theme::MUTED)).child("Real-time process output from linux-wallpaperengine"))
+            .child(div().text_color(rgb(theme::muted())).child("Real-time process output from linux-wallpaperengine"))
             .child(command_box)
             .child(output)
             .child(
@@ -112,10 +112,10 @@ impl Shell {
                         .px_3()
                         .rounded_lg()
                         .border_1()
-                        .border_color(rgb(theme::LINE))
+                        .border_color(rgb(theme::line()))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme::RAISED)))
-                        .child(icon("copy", 14., theme::FG))
+                        .hover(|style| style.bg(rgb(theme::raised())))
+                        .child(icon("copy", 14., theme::fg()))
                         .child("Copy Logs")
                         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));

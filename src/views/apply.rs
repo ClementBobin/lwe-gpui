@@ -17,9 +17,9 @@ fn face(id: impl Into<ElementId>) -> Stateful<Div> {
         .gap_2()
         .rounded_lg()
         .cursor_pointer()
-        .bg(rgb(theme::ACCENT))
-        .text_color(rgb(theme::ACCENT_FG))
-        .hover(|style| style.bg(rgb(theme::ACCENT_HOVER)))
+        .bg(rgb(theme::accent()))
+        .text_color(rgb(theme::accent_fg()))
+        .hover(|style| style.bg(rgb(theme::accent_hover())))
 }
 
 impl Shell {
@@ -38,13 +38,13 @@ impl Shell {
         let main = face((main_id, number))
             .flex_1()
             .px_4()
-            .child(icon("monitor", 15., theme::ACCENT_FG))
+            .child(icon("monitor", 15., theme::accent_fg()))
             .child("Apply")
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.run_apply(target, Screens::Current);
                 cx.notify();
             }));
-        let chevron = face((chevron_id, number)).w(px(32.)).child(icon("chevron-down", 15., theme::ACCENT_FG)).on_click(
+        let chevron = face((chevron_id, number)).w(px(32.)).child(icon("chevron-down", 15., theme::accent_fg())).on_click(
             cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.menu = None;
                 this.popup = if this.popup == Some(Popup::Apply(target)) { None } else { Some(Popup::Apply(target)) };
@@ -61,7 +61,7 @@ impl Shell {
                     popup_item(
                         (item_id, i),
                         false,
-                        div().flex().items_center().gap_2().child(icon("monitor", 14., theme::MUTED)).child(display.name.clone()),
+                        div().flex().items_center().gap_2().child(icon("monitor", 14., theme::muted())).child(display.name.clone()),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.run_apply(target, Screens::One(i));
@@ -72,7 +72,7 @@ impl Shell {
             let all = popup_item(
                 (all_id, number),
                 false,
-                div().flex().items_center().gap_2().child(icon("monitor", 14., theme::MUTED)).child("All displays"),
+                div().flex().items_center().gap_2().child(icon("monitor", 14., theme::muted())).child("All displays"),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.run_apply(target, Screens::All);
@@ -91,9 +91,9 @@ impl Shell {
                     .gap_1()
                     .p_1()
                     .rounded_lg()
-                    .bg(rgb(theme::CARD))
+                    .bg(rgb(theme::card()))
                     .border_1()
-                    .border_color(rgb(theme::LINE))
+                    .border_color(rgb(theme::line()))
                     .children(items)
                     .child(popup_rule())
                     .child(all),

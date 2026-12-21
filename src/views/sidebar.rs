@@ -17,8 +17,8 @@ impl Shell {
             .items_center()
             .justify_center()
             .rounded_lg()
-            .bg(rgb(theme::ACCENT))
-            .child(div().size(px(12.)).rounded_full().border_2().border_color(rgb(theme::ACCENT_FG)));
+            .bg(rgb(theme::accent()))
+            .child(div().size(px(12.)).rounded_full().border_2().border_color(rgb(theme::accent_fg())));
 
         div()
             .w(px(theme::SIDEBAR_WIDTH))
@@ -28,9 +28,9 @@ impl Shell {
             .items_center()
             .gap_1()
             .py_3()
-            .bg(rgb(theme::CARD))
+            .bg(rgb(theme::card()))
             .border_r_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(rgb(theme::line()))
             .child(logo)
             .children(Page::ALL.iter().enumerate().map(|(i, &page)| {
                 let active = self.page == page;
@@ -42,9 +42,9 @@ impl Shell {
                     .justify_center()
                     .rounded_lg()
                     .cursor_pointer()
-                    .bg(rgb(if active { theme::RAISED } else { theme::CARD }))
-                    .hover(|style| style.bg(rgb(theme::RAISED)))
-                    .child(icon(page.icon(), 17., if active { theme::ACCENT } else { theme::MUTED }))
+                    .bg(rgb(if active { theme::raised() } else { theme::card() }))
+                    .hover(|style| style.bg(rgb(theme::raised())))
+                    .child(icon(page.icon(), 17., if active { theme::accent() } else { theme::muted() }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.page = page;
                         this.popup = None;

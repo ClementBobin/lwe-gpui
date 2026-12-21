@@ -41,11 +41,11 @@ impl Compat {
 
     pub fn color(self) -> u32 {
         match self {
-            Compat::Perfect => theme::GREEN,
+            Compat::Perfect => theme::green(),
             Compat::Minor => 0xeab308,
             Compat::Major => 0xf97316,
-            Compat::Broken => theme::RED,
-            Compat::Unknown => theme::MUTED,
+            Compat::Broken => theme::red(),
+            Compat::Unknown => theme::muted(),
         }
     }
 }

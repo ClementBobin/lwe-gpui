@@ -19,10 +19,10 @@ pub fn button(id: impl Into<ElementId>, label: &'static str, on: bool) -> Statef
     base(id)
         .px_3()
         .border_1()
-        .border_color(rgb(if on { theme::ACCENT } else { theme::LINE }))
-        .text_color(rgb(if on { theme::ACCENT } else { theme::FG }))
-        .bg(rgb(if on { theme::ACCENT_SOFT } else { theme::CARD }))
-        .hover(|style| style.bg(rgb(theme::RAISED)))
+        .border_color(rgb(if on { theme::accent() } else { theme::line() }))
+        .text_color(rgb(if on { theme::accent() } else { theme::fg() }))
+        .bg(rgb(if on { theme::accent_soft() } else { theme::card() }))
+        .hover(|style| style.bg(rgb(theme::raised())))
         .child(label)
 }
 
@@ -34,10 +34,10 @@ pub fn primary_button(
 ) -> Stateful<Div> {
     base(id)
         .px_4()
-        .bg(rgb(theme::ACCENT))
-        .text_color(rgb(theme::ACCENT_FG))
-        .hover(|style| style.bg(rgb(theme::ACCENT_HOVER)))
-        .children(icon_name.map(|name| icon(name, 15., theme::ACCENT_FG)))
+        .bg(rgb(theme::accent()))
+        .text_color(rgb(theme::accent_fg()))
+        .hover(|style| style.bg(rgb(theme::accent_hover())))
+        .children(icon_name.map(|name| icon(name, 15., theme::accent_fg())))
         .child(label)
 }
 
@@ -50,11 +50,11 @@ pub fn danger_button(
     base(id)
         .px_4()
         .border_1()
-        .border_color(rgb(0x5a2630))
-        .text_color(rgb(theme::RED))
-        .bg(rgb(0x1a1118))
-        .hover(|style| style.bg(rgb(0x2a1620)))
-        .children(icon_name.map(|name| icon(name, 15., theme::RED)))
+        .border_color(rgb(theme::red_border()))
+        .text_color(rgb(theme::red()))
+        .bg(rgb(theme::red_bg()))
+        .hover(|style| style.bg(rgb(theme::red_bg_hover())))
+        .children(icon_name.map(|name| icon(name, 15., theme::red())))
         .child(label)
 }
 
@@ -63,9 +63,9 @@ pub fn ghost_button(id: impl Into<ElementId>, icon_name: &'static str, label: &'
     base(id)
         .px_3()
         .border_1()
-        .border_color(rgb(theme::LINE))
-        .hover(|style| style.bg(rgb(theme::RAISED)))
-        .child(icon(icon_name, 15., theme::FG))
+        .border_color(rgb(theme::line()))
+        .hover(|style| style.bg(rgb(theme::raised())))
+        .child(icon(icon_name, 15., theme::fg()))
         .child(label)
 }
 
@@ -73,8 +73,8 @@ pub fn ghost_button(id: impl Into<ElementId>, icon_name: &'static str, label: &'
 pub fn icon_button(id: impl Into<ElementId>, icon_name: &'static str) -> Stateful<Div> {
     base(id)
         .size(px(32.))
-        .hover(|style| style.bg(rgb(theme::RAISED)))
-        .child(icon(icon_name, 16., theme::MUTED))
+        .hover(|style| style.bg(rgb(theme::raised())))
+        .child(icon(icon_name, 16., theme::muted()))
 }
 
 /// The round "x" that sits over the top right corner of a side panel. It is absolutely
@@ -91,15 +91,15 @@ pub fn pill(
     chevron: bool,
     on: bool,
 ) -> Stateful<Div> {
-    let color = if on { theme::ACCENT } else { theme::FG };
+    let color = if on { theme::accent() } else { theme::fg() };
     base(id)
         .px_3()
         .border_1()
-        .border_color(rgb(if on { theme::ACCENT } else { theme::LINE }))
-        .bg(rgb(if on { theme::ACCENT_SOFT } else { theme::CARD }))
+        .border_color(rgb(if on { theme::accent() } else { theme::line() }))
+        .bg(rgb(if on { theme::accent_soft() } else { theme::card() }))
         .text_color(rgb(color))
-        .hover(|style| style.bg(rgb(theme::RAISED)))
+        .hover(|style| style.bg(rgb(theme::raised())))
         .child(icon(icon_name, 14., color))
         .child(label.into())
-        .children(chevron.then(|| icon("chevron-down", 13., theme::MUTED)))
+        .children(chevron.then(|| icon("chevron-down", 13., theme::muted())))
 }

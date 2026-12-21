@@ -25,10 +25,10 @@ impl Shell {
             .flex()
             .items_center()
             .gap_3()
-            .text_color(rgb(theme::MUTED))
-            .child(div().flex().items_center().gap_1().child(icon("images", 13., theme::MUTED)).child(items.len().to_string()))
-            .child(div().flex().items_center().gap_1().child(icon("clock", 13., theme::MUTED)).child(playlist.interval_label()))
-            .child(div().flex().items_center().gap_1().child(icon("shuffle", 13., theme::MUTED)).child(order));
+            .text_color(rgb(theme::muted()))
+            .child(div().flex().items_center().gap_1().child(icon("images", 13., theme::muted())).child(items.len().to_string()))
+            .child(div().flex().items_center().gap_1().child(icon("clock", 13., theme::muted())).child(playlist.interval_label()))
+            .child(div().flex().items_center().gap_1().child(icon("shuffle", 13., theme::muted())).child(order));
 
         let thumbnails = items.iter().take(8).map(|&i| {
             div()
@@ -46,9 +46,9 @@ impl Shell {
             .gap_3()
             .p_4()
             .rounded_xl()
-            .bg(rgb(theme::CARD))
+            .bg(rgb(theme::card()))
             .border_1()
-            .border_color(rgb(if running { theme::ACCENT } else { theme::LINE }))
+            .border_color(rgb(if running { theme::accent() } else { theme::line() }))
             .child(
                 div()
                     .flex()
@@ -96,7 +96,7 @@ impl Shell {
         let cards: Vec<Div> = (0..self.playlists.len()).map(|i| self.playlist_card(i, cx)).collect();
         let empty = self.playlists.is_empty().then(|| {
             div()
-                .text_color(rgb(theme::MUTED))
+                .text_color(rgb(theme::muted()))
                 .child("No playlists yet. Create one to rotate wallpapers on a timer.")
         });
 

@@ -4,12 +4,12 @@ use crate::{theme, ui::icon};
 
 /// A small uppercase-style caption of a menu ("SORT BY", "TAGS"). Pass it in capitals.
 pub fn popup_label(text: impl Into<SharedString>) -> Div {
-    div().text_xs().text_color(rgb(theme::MUTED)).child(text.into())
+    div().text_xs().text_color(rgb(theme::muted())).child(text.into())
 }
 
 /// A thin line between the blocks of a menu.
 pub fn popup_rule() -> Div {
-    div().h(px(1.)).w_full().flex_none().bg(rgb(theme::LINE))
+    div().h(px(1.)).w_full().flex_none().bg(rgb(theme::line()))
 }
 
 /// One selectable line of a menu, with a check on the right when `selected`.
@@ -26,9 +26,9 @@ pub fn popup_item(id: impl Into<ElementId>, selected: bool, content: Div) -> Sta
         .px_3()
         .rounded_md()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::RAISED)))
+        .hover(|style| style.bg(rgb(theme::raised())))
         .child(content)
-        .children(selected.then(|| icon("check", 13., theme::FG)))
+        .children(selected.then(|| icon("check", 13., theme::fg())))
 }
 
 /// A small colored dot, like the compatibility dot.
@@ -45,11 +45,11 @@ impl Render for TextTooltip {
             .px_2()
             .py_1()
             .rounded_md()
-            .bg(rgb(theme::CARD))
+            .bg(rgb(theme::card()))
             .border_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(rgb(theme::line()))
             .text_xs()
-            .text_color(rgb(theme::FG))
+            .text_color(rgb(theme::fg()))
             .child(self.0.clone())
     }
 }

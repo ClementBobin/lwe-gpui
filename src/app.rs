@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui::{
-    ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, deferred, div, linear_color_stop,
+    ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, WindowAppearance, deferred, div, linear_color_stop,
     linear_gradient, prelude::*, rgb,
 };
 
@@ -16,7 +16,7 @@ use crate::{
     backend::Backend,
     config, library,
     system::{
-        displays, meta,
+        autostart, displays, meta,
         scan::{Scan, ScanItem},
         tray::{Tray, TrayState},
         workshop,
@@ -24,7 +24,7 @@ use crate::{
     theme,
     types::{
         Command, Compat, CompatRecord, Display, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
-        Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
+        ThemeMode, Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
     },
 };
 
@@ -86,6 +86,14 @@ pub struct Shell {
     /// Focus of the playlist name field and of the Workshop search field.
     pub(crate) name_focus: FocusHandle,
     pub(crate) search_focus: FocusHandle,
+    /// Settings page: the window size being typed (saved with the check button), its box, and
+    /// which of the collapsible rows are open.
+    pub(crate) window_size_draft: String,
+    pub(crate) window_size_focus: FocusHandle,
+    /// Set once the window has been asked to tell us when the desktop theme changes.
+    pub(crate) appearance_watched: bool,
+    pub(crate) tray_expanded: bool,
+    pub(crate) window_expanded: bool,
     pub(crate) backend: Backend,
     pub(crate) status: SharedString,
 }
@@ -122,6 +130,16 @@ pub enum Popup {
     Sort,
     /// The monitor list behind the chevron of an Apply button.
     Apply(ApplyTarget),
+    /// A drop-down of the Settings page.
+    Setting(SettingMenu),
+}
+
+/// The drop-downs of the Settings page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SettingMenu {
+    Fps,
+    Scaling,
+    Theme,
 }
 
 /// Which way to move in a rotating playlist.
@@ -184,6 +202,11 @@ impl Shell {
             workshop: WorkshopState::default(),
             name_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
+            window_size_draft: Settings::load().window_size,
+            window_size_focus: cx.focus_handle(),
+            appearance_watched: false,
+            tray_expanded: true,
+            window_expanded: true,
             backend: Backend::default(),
             status: "No active wallpaper".into(),
         }
@@ -191,6 +214,24 @@ impl Shell {
 
     pub(crate) fn save_settings(&self) {
         self.settings.save();
+    }
+
+    /// Writes or removes the autostart entry to match "Launch on startup".
+    pub(crate) fn sync_autostart(&mut self) {
+        let settings = &self.settings;
+        if let Err(error) = autostart::sync(settings.launch_on_startup, settings.minimize_on_startup && self.tray.is_some()) {
+            self.status = format!("Could not update the autostart entry: {error}").into();
+        }
+    }
+
+    /// Puts every preference back to its default. The Steam key and user stay, because they
+    /// cannot be typed again from this page.
+    pub(crate) fn reset_settings(&mut self) {
+        let (steam_api_key, steam_user) = (self.settings.steam_api_key.clone(), self.settings.steam_user.clone());
+        self.settings = Settings { steam_api_key, steam_user, ..Settings::default() };
+        self.window_size_draft.clear();
+        self.sync_autostart();
+        self.commit_playback();
     }
 
     pub(crate) fn save_playlists(&self) {
@@ -821,12 +862,23 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The palette for this frame. "System" follows the desktop, and the window redraws when it changes.
+        let light = match self.settings.theme {
+            ThemeMode::Light => true,
+            ThemeMode::Dark => false,
+            ThemeMode::System => matches!(window.appearance(), WindowAppearance::Light | WindowAppearance::VibrantLight),
+        };
+        theme::set_light(light);
+        if !self.appearance_watched {
+            self.appearance_watched = true;
+            window.observe_window_appearance(|window, _| window.refresh()).detach();
+        }
         let content = match self.page {
             Page::Installed => self.installed(window, cx).into_any_element(),
             Page::Workshop => self.workshop_page(window, cx).into_any_element(),
             Page::Playlists => self.playlists_page(window, cx),
             Page::Displays => self.displays_page(cx).into_any_element(),
-            Page::Settings => self.settings_page(cx).into_any_element(),
+            Page::Settings => self.settings_page(window, cx).into_any_element(),
         };
         let details = self
             .selected
@@ -852,17 +904,18 @@ impl Render for Shell {
             .with_priority(1)
         });
 
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .bg(linear_gradient(
+        let root = div().size_full().relative().flex().flex_col();
+        let root = if self.settings.background_gradient {
+            root.bg(linear_gradient(
                 160.,
-                linear_color_stop(rgb(0x12232f), 0.),
-                linear_color_stop(rgb(theme::BG), 0.55),
+                linear_color_stop(rgb(theme::glow()), 0.),
+                linear_color_stop(rgb(theme::bg()), 0.55),
             ))
-            .text_color(rgb(theme::FG))
+        } else {
+            root.bg(rgb(theme::bg()))
+        };
+        root
+            .text_color(rgb(theme::fg()))
             .text_sm()
             .child(
                 div()

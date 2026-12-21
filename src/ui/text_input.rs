@@ -33,7 +33,7 @@ pub fn text_field(
     let focused = focus.is_focused(window);
     let click_focus = focus.clone();
     let shown = if text.is_empty() && !focused {
-        div().text_color(rgb(theme::MUTED)).child(placeholder)
+        div().text_color(rgb(theme::muted())).child(placeholder)
     } else {
         div().child(format!("{text}{}", if focused { "|" } else { "" }))
     };
@@ -44,9 +44,9 @@ pub fn text_field(
         .px_3()
         .py_1()
         .rounded_md()
-        .bg(rgb(theme::CARD))
+        .bg(rgb(theme::card()))
         .border_1()
-        .border_color(rgb(if focused { theme::FG } else { theme::LINE }))
+        .border_color(rgb(if focused { theme::fg() } else { theme::line() }))
         .cursor_text()
         .child(shown)
         .on_click(move |_, window, cx| window.focus(&click_focus, cx))
@@ -64,7 +64,7 @@ pub fn search_field(
     let focused = focus.is_focused(window);
     let click_focus = focus.clone();
     let shown = if text.is_empty() && !focused {
-        div().text_color(rgb(theme::MUTED)).child(placeholder)
+        div().text_color(rgb(theme::muted())).child(placeholder)
     } else {
         div().child(format!("{text}{}", if focused { "|" } else { "" }))
     };
@@ -78,11 +78,11 @@ pub fn search_field(
         .gap_2()
         .px_3()
         .rounded_xl()
-        .bg(rgb(theme::CARD))
+        .bg(rgb(theme::card()))
         .border_1()
-        .border_color(rgb(if focused { theme::ACCENT } else { theme::LINE }))
+        .border_color(rgb(if focused { theme::accent() } else { theme::line() }))
         .cursor_text()
-        .child(icon("search", 15., theme::MUTED))
+        .child(icon("search", 15., theme::muted()))
         .child(shown)
         .on_click(move |_, window, cx| window.focus(&click_focus, cx))
 }

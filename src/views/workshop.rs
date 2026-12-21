@@ -64,7 +64,7 @@ impl Shell {
             .rounded_lg()
             .overflow_hidden()
             .border_2()
-            .border_color(rgb(if selected { theme::FG } else { theme::BG }))
+            .border_color(rgb(if selected { theme::fg() } else { theme::bg() }))
             .cursor_pointer()
             .child(picture(item.preview.as_deref(), index))
             .child(
@@ -130,9 +130,9 @@ impl Shell {
             .flex_none()
             .flex()
             .flex_col()
-            .bg(rgb(theme::CARD))
+            .bg(rgb(theme::card()))
             .border_l_1()
-            .border_color(rgb(theme::LINE))
+            .border_color(rgb(theme::line()))
             .child(
                 div()
                     .id("workshop-details-scroll")
@@ -155,10 +155,10 @@ impl Shell {
                     .children(apply)
                     .child(open)
                     .children(download)
-                    .children(self.workshop.notice.clone().map(|notice| div().text_color(rgb(theme::MUTED)).child(notice)))
+                    .children(self.workshop.notice.clone().map(|notice| div().text_color(rgb(theme::muted())).child(notice)))
                     .child(fact("Subscribers", item.subscribers.to_string()))
                     .child(fact("Tags", item.tags.join(", ")))
-                    .child(div().text_color(rgb(theme::MUTED)).child(description)),
+                    .child(div().text_color(rgb(theme::muted())).child(description)),
             )
             .child(close)
     }
@@ -198,9 +198,9 @@ impl Shell {
         );
 
         let (message, color) = match (&state.error, state.loading) {
-            (Some(error), _) => (error.clone(), 0xf87171),
-            (None, true) => ("Loading...".to_string(), theme::MUTED),
-            (None, false) => (format!("{} wallpapers. Searches as you type.", state.items.len()), theme::MUTED),
+            (Some(error), _) => (error.clone(), theme::red_text()),
+            (None, true) => ("Loading...".to_string(), theme::muted()),
+            (None, false) => (format!("{} wallpapers. Searches as you type.", state.items.len()), theme::muted()),
         };
 
         div()

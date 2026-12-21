@@ -23,6 +23,6 @@ pub use filter::{
 };
 pub use page::Page;
 pub use playlist::{Playlist, PlaylistDraft, Running};
-pub use settings::{Scaling, Settings};
+pub use settings::{GridSize, Scaling, Settings, ThemeMode, parse_size};
 pub use wallpaper::{Wallpaper, WallpaperMeta};
 pub use workshop::{WorkshopItem, WorkshopSort, WorkshopState};

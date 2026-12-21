@@ -27,7 +27,7 @@ impl Shell {
             .map(|(i, display)| {
                 let picture = match self.wallpaper_on(&display.name) {
                     Some(wallpaper) => artwork(&self.library[wallpaper], wallpaper),
-                    None => div().size_full().bg(rgb(theme::RAISED)).into_any_element(),
+                    None => div().size_full().bg(rgb(theme::raised())).into_any_element(),
                 };
                 div()
                     .id(("monitor", i))
@@ -39,7 +39,7 @@ impl Shell {
                     .rounded_md()
                     .overflow_hidden()
                     .border_2()
-                    .border_color(rgb(if self.target == i { theme::FG } else { theme::LINE }))
+                    .border_color(rgb(if self.target == i { theme::fg() } else { theme::line() }))
                     .cursor_pointer()
                     .child(picture)
                     .child(
@@ -96,11 +96,11 @@ impl Shell {
                             .child(format!("{}{}", display.name, if display.primary { "  (primary)" } else { "" }))
                             .child(
                                 div()
-                                    .text_color(rgb(theme::MUTED))
+                                    .text_color(rgb(theme::muted()))
                                     .child(format!("{} x {} at {}, {}", display.width, display.height, display.x, display.y)),
                             ),
                     )
-                    .child(div().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(running))
+                    .child(div().min_w_0().truncate().text_color(rgb(theme::muted())).child(running))
                     .child(
                         button(("target", i), if self.target == i { "Target" } else { "Use as target" }, self.target == i)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
