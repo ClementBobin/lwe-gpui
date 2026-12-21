@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{config, types::WallpaperOverride};
@@ -34,6 +36,64 @@ impl Scaling {
     }
 }
 
+/// Light or dark colors; System follows the desktop.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub const ALL: [ThemeMode; 3] = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeMode::System => "System",
+            ThemeMode::Light => "Light",
+            ThemeMode::Dark => "Dark",
+        }
+    }
+}
+
+/// How big the wallpaper cards of the Installed grid are.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GridSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl GridSize {
+    pub const ALL: [GridSize; 3] = [GridSize::Small, GridSize::Medium, GridSize::Large];
+
+    /// Smallest card width; the grid adds columns while that many fit.
+    pub fn min_cell(self) -> f32 {
+        match self {
+            GridSize::Small => 140.,
+            GridSize::Medium => 190.,
+            GridSize::Large => 280.,
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            GridSize::Small => "grid-3x3",
+            GridSize::Medium => "grid-2x2",
+            GridSize::Large => "square",
+        }
+    }
+}
+
+/// "1920x1080" as numbers.
+pub fn parse_size(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.trim().to_lowercase().split_once('x').map(|(w, h)| (w.to_string(), h.to_string()))?;
+    let (width, height) = (width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
 /// Global preferences, saved as JSON in the user's config folder.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,6 +113,22 @@ pub struct Settings {
     pub show_compat_dot: bool,
     /// Keep the app alive in the system tray when the window is closed.
     pub run_in_background: bool,
+    /// Show a tray icon at all. Read when the app starts.
+    pub tray_enabled: bool,
+    /// Start with the desktop session (an autostart entry is written for it).
+    pub launch_on_startup: bool,
+    /// When started with the session, stay in the tray instead of opening the window.
+    pub minimize_on_startup: bool,
+    pub theme: ThemeMode,
+    pub grid_size: GridSize,
+    /// Scaling chosen for one monitor (by name); monitors not listed use `scaling`.
+    pub monitor_scaling: HashMap<String, Scaling>,
+    /// The tinted gradient behind the app; off gives a flat background.
+    pub background_gradient: bool,
+    /// Run the renderer in a normal window (`--window`) instead of on the desktop background.
+    pub window_mode: bool,
+    /// Size of that window as "1920x1080"; empty means 1920x1080.
+    pub window_size: String,
     /// Steam Web API key for browsing the Workshop. `STEAM_API_KEY` also works.
     pub steam_api_key: String,
     /// Steam account for `steamcmd` downloads (it must have logged in once already).
@@ -75,6 +151,15 @@ impl Default for Settings {
             show_status_bar: true,
             show_compat_dot: true,
             run_in_background: true,
+            tray_enabled: true,
+            launch_on_startup: false,
+            minimize_on_startup: false,
+            theme: ThemeMode::System,
+            grid_size: GridSize::Medium,
+            monitor_scaling: HashMap::new(),
+            background_gradient: true,
+            window_mode: false,
+            window_size: String::new(),
             steam_api_key: String::new(),
             steam_user: String::new(),
         }
@@ -92,9 +177,9 @@ impl Settings {
 
     /// Command line options for linux-wallpaperengine. Check them with `--help`.
     ///
-    /// `audio` holds the per-wallpaper overrides (audio, scaling, mouse, parallax). `silent` forces silence
+    /// `audio` holds the per-wallpaper overrides (audio, scaling, mouse, parallax); `screen` is the monitor it runs on. `silent` forces silence
     /// whatever the settings say (used when the same wallpaper already plays sound on another monitor).
-    pub fn renderer_args(&self, audio: &WallpaperOverride, silent: bool) -> Vec<String> {
+    pub fn renderer_args(&self, audio: &WallpaperOverride, silent: bool, screen: &str) -> Vec<String> {
         let volume = audio.volume.unwrap_or(self.volume);
         let muted = silent || audio.muted.unwrap_or(self.mute_audio);
         let reactive = audio.reactive.unwrap_or(self.audio_reactive);
@@ -102,7 +187,13 @@ impl Settings {
             "--fps".to_string(),
             self.fps.to_string(),
             "--scaling".to_string(),
-            audio.scaling.unwrap_or(self.scaling).flag().to_string(),
+            // A wallpaper's own scaling wins over the monitor's, which wins over the global one.
+            audio
+                .scaling
+                .or_else(|| self.monitor_scaling.get(screen).copied())
+                .unwrap_or(self.scaling)
+                .flag()
+                .to_string(),
             "--volume".to_string(),
             volume.to_string(),
         ];
@@ -116,6 +207,11 @@ impl Settings {
             (self.disable_particles, "--disable-particles"),
         ];
         args.extend(flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag.to_string()));
+        if self.window_mode {
+            // Geometry is XxYxWxH. The backend then skips `--screen-root`.
+            let (width, height) = parse_size(&self.window_size).unwrap_or((1920, 1080));
+            args.extend(["--window".to_string(), format!("0x0x{width}x{height}")]);
+        }
         args
     }
 }

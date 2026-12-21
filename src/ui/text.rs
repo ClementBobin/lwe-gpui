@@ -8,7 +8,7 @@ pub fn heading(title: &'static str, subtitle: impl Into<SharedString>) -> Div {
         .flex()
         .flex_col()
         .child(div().text_2xl().font_weight(FontWeight::BOLD).child(title))
-        .child(div().text_color(rgb(theme::MUTED)).child(subtitle.into()))
+        .child(div().text_color(rgb(theme::muted())).child(subtitle.into()))
 }
 
 /// A "label ... value" row.
@@ -17,7 +17,7 @@ pub fn fact(label: &'static str, value: String) -> Div {
         .flex()
         .justify_between()
         .gap_3()
-        .child(div().text_color(rgb(theme::MUTED)).child(label))
+        .child(div().text_color(rgb(theme::muted())).child(label))
         .child(div().min_w_0().truncate().child(value))
 }
 
@@ -33,8 +33,8 @@ pub fn fact_icon(icon_name: &'static str, label: &'static str, value: String) ->
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_color(rgb(theme::MUTED))
-                .child(icon(icon_name, 14., theme::MUTED))
+                .text_color(rgb(theme::muted()))
+                .child(icon(icon_name, 14., theme::muted()))
                 .child(label),
         )
         .child(div().min_w_0().truncate().child(value))

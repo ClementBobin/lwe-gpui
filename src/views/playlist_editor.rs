@@ -31,7 +31,7 @@ impl Shell {
             .rounded_lg()
             .overflow_hidden()
             .border_2()
-            .border_color(rgb(if selected { theme::FG } else { theme::BG }))
+            .border_color(rgb(if selected { theme::fg() } else { theme::bg() }))
             .cursor_pointer()
             .child(artwork(wallpaper, index))
             .child(
@@ -57,8 +57,8 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(rgb(theme::FG))
-                    .text_color(rgb(theme::BG))
+                    .bg(rgb(theme::fg()))
+                    .text_color(rgb(theme::bg()))
                     .child("✓")
             }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -129,7 +129,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_color(rgb(theme::MUTED)).child(label))
+                .child(div().text_color(rgb(theme::muted())).child(label))
                 .child(control)
         };
 
@@ -172,7 +172,7 @@ impl Shell {
                     .child(field("Change every", intervals))
                     .child(field("Order", orders)),
             )
-            .child(div().text_color(rgb(if error.is_some() { 0xf87171 } else { theme::MUTED })).child(
+            .child(div().text_color(rgb(if error.is_some() { theme::red_text() } else { theme::muted() })).child(
                 error.map_or_else(
                     || format!("{} selected", playlist.keys.len()),
                     str::to_string,

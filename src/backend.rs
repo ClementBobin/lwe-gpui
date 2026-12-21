@@ -49,8 +49,13 @@ impl Backend {
     /// Makes sure the renderer on `screen` runs exactly this wallpaper with these options.
     /// Does nothing when it already does; restarts it when anything differs or it has exited.
     pub fn ensure(&mut self, screen: &str, dir: &Path, options: &[String]) -> io::Result<()> {
+        // In window mode (`--window` among the options) the renderer opens its own window,
+        // so it is not tied to a monitor with `--screen-root`.
+        let windowed = options.iter().any(|option| option == "--window");
+        let target: Vec<&str> = if windowed { Vec::new() } else { vec!["--screen-root", screen] };
         let command = format!(
-            "linux-wallpaperengine --screen-root {screen} {} --bg {}",
+            "linux-wallpaperengine {} {} --bg {}",
+            target.join(" "),
             options.join(" "),
             dir.display()
         );
@@ -65,7 +70,7 @@ impl Backend {
             logs.retain(|line| line.screen != screen);
         }
         let mut child = Command::new("linux-wallpaperengine")
-            .args(["--screen-root", screen])
+            .args(&target)
             .args(options)
             .arg("--bg")
             .arg(dir)

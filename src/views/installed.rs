@@ -34,7 +34,7 @@ impl Shell {
             .rounded_xl()
             .overflow_hidden()
             .border_2()
-            .border_color(if selected { rgb(theme::ACCENT).into() } else { hsla(0., 0., 0., 0.) })
+            .border_color(if selected { rgb(theme::accent()).into() } else { hsla(0., 0., 0., 0.) })
             .cursor_pointer()
             .child(artwork(wallpaper, index))
             .child(
@@ -67,8 +67,8 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(rgb(theme::ACCENT))
-                    .child(icon("play", 10., theme::ACCENT_FG))
+                    .bg(rgb(theme::accent()))
+                    .child(icon("play", 10., theme::accent_fg()))
             }))
             // Top right: how well it runs (only once it is known).
             .children(compat.map(|status| {
@@ -114,7 +114,7 @@ impl Shell {
 
     /// Library positions that pass the filters and the search, in the chosen order.
     fn shown_wallpapers(&self) -> Vec<usize> {
-        let query = self.library_query.trim().to_lowercase();
+        let query = self.library_applied.trim().to_lowercase();
         let mut shown: Vec<usize> = (0..self.library.len())
             .filter(|&i| self.passes_filters(i))
             .filter(|&i| query.is_empty() || self.library[i].title.to_lowercase().contains(&query))
@@ -217,7 +217,7 @@ impl Shell {
             - theme::SIDEBAR_WIDTH
             - details
             - 2. * theme::PAGE_PAD;
-        let columns = (((width + theme::GAP) / (theme::MIN_CELL + theme::GAP)) as usize).max(1);
+        let columns = (((width + theme::GAP) / (self.settings.grid_size.min_cell() + theme::GAP)) as usize).max(1);
         // Cards share the row evenly, so there is no ragged gap on the right.
         let side = ((width - (columns - 1) as f32 * theme::GAP) / columns as f32).max(80.);
         let row_height = side + theme::GAP;
@@ -235,6 +235,7 @@ impl Shell {
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if edit_text(&mut this.library_query, event, 60) {
                 cx.notify();
+                this.schedule_search(false, cx);
             }
         }));
 

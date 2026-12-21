@@ -1,14 +1,20 @@
 //! The root view and the state shared by every screen.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     path::PathBuf,
     sync::Arc,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use gpui::{
+<<<<<<< HEAD
     ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, deferred, div, linear_color_stop,
+=======
+    ScrollHandle,
+    ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, WindowAppearance, deferred, div, linear_color_stop,
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     linear_gradient, prelude::*, rgb,
 };
 
@@ -16,7 +22,7 @@ use crate::{
     backend::Backend,
     config, library,
     system::{
-        displays, meta,
+        autostart, displays, meta,
         scan::{Scan, ScanItem},
         tray::{Tray, TrayState},
         workshop,
@@ -24,7 +30,11 @@ use crate::{
     theme,
     types::{
         Command, Compat, CompatRecord, Display, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
+<<<<<<< HEAD
         Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
+=======
+        ThemeMode, Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     },
 };
 
@@ -38,10 +48,24 @@ pub struct Shell {
     pub(crate) selected: Option<usize>,
     /// Search text, sort order and sort direction of the Installed screen.
     pub(crate) library_query: String,
+<<<<<<< HEAD
+=======
+    /// The part of `library_query` that has been applied: it follows the typed text after a short pause.
+    pub(crate) library_applied: String,
+    /// Counts keystrokes in the search boxes, so only the last one of a burst runs the search.
+    pub(crate) search_epoch: u64,
+    /// The wallpaper whose Uninstall button was pressed once and now waits for a second press.
+    pub(crate) uninstall_armed: Option<String>,
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     pub(crate) library_sort: LibrarySort,
     pub(crate) sort_desc: bool,
     /// The menu that floats over the page (filters, sort, or an Apply monitor list).
     pub(crate) popup: Option<Popup>,
+<<<<<<< HEAD
+=======
+    /// Horizontal scroll position of each playlist's wallpaper row, by playlist position.
+    pub(crate) playlist_scrolls: RefCell<Vec<ScrollHandle>>,
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
     /// True while a background thread reads the size and resolution of every wallpaper.
     pub(crate) meta_loading: bool,
     /// Whether the renderer log window is open.
@@ -80,6 +104,16 @@ pub struct Shell {
     /// Focus of the playlist name field and of the Workshop search field.
     pub(crate) name_focus: FocusHandle,
     pub(crate) search_focus: FocusHandle,
+    /// Settings page: the window size being typed (saved with the check button), its box, and
+    /// which of the collapsible rows are open.
+    pub(crate) window_size_draft: String,
+    pub(crate) window_size_focus: FocusHandle,
+    /// Set once the window has been asked to tell us when the desktop theme changes.
+    pub(crate) appearance_watched: bool,
+    /// Displays page: the monitor whose details are open.
+    pub(crate) display_open: Option<usize>,
+    pub(crate) tray_expanded: bool,
+    pub(crate) window_expanded: bool,
     pub(crate) backend: Backend,
     pub(crate) status: SharedString,
 }
@@ -116,6 +150,21 @@ pub enum Popup {
     Sort,
     /// The monitor list behind the chevron of an Apply button.
     Apply(ApplyTarget),
+<<<<<<< HEAD
+=======
+    /// A drop-down of the Settings page.
+    Setting(SettingMenu),
+    /// The Edit / Delete menu behind the three dots of a playlist.
+    Playlist(usize),
+}
+
+/// The drop-downs of the Settings page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SettingMenu {
+    Fps,
+    Scaling,
+    Theme,
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
 }
 
 /// Which way to move in a rotating playlist.
@@ -148,9 +197,19 @@ impl Shell {
             filters: Filters::default(),
             selected: None,
             library_query: String::new(),
+<<<<<<< HEAD
             library_sort: LibrarySort::Name,
             sort_desc: false,
             popup: None,
+=======
+            library_applied: String::new(),
+            search_epoch: 0,
+            uninstall_armed: None,
+            library_sort: LibrarySort::Name,
+            sort_desc: false,
+            popup: None,
+            playlist_scrolls: RefCell::new(Vec::new()),
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
             meta_loading: false,
             show_logs: false,
             screens: Vec::new(),
@@ -175,6 +234,12 @@ impl Shell {
             workshop: WorkshopState::default(),
             name_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
+            window_size_draft: Settings::load().window_size,
+            window_size_focus: cx.focus_handle(),
+            appearance_watched: false,
+            display_open: None,
+            tray_expanded: true,
+            window_expanded: true,
             backend: Backend::default(),
             status: "No active wallpaper".into(),
         }
@@ -182,6 +247,24 @@ impl Shell {
 
     pub(crate) fn save_settings(&self) {
         self.settings.save();
+    }
+
+    /// Writes or removes the autostart entry to match "Launch on startup".
+    pub(crate) fn sync_autostart(&mut self) {
+        let settings = &self.settings;
+        if let Err(error) = autostart::sync(settings.launch_on_startup, settings.minimize_on_startup && self.tray.is_some()) {
+            self.status = format!("Could not update the autostart entry: {error}").into();
+        }
+    }
+
+    /// Puts every preference back to its default. The Steam key and user stay, because they
+    /// cannot be typed again from this page.
+    pub(crate) fn reset_settings(&mut self) {
+        let (steam_api_key, steam_user) = (self.settings.steam_api_key.clone(), self.settings.steam_user.clone());
+        self.settings = Settings { steam_api_key, steam_user, ..Settings::default() };
+        self.window_size_draft.clear();
+        self.sync_autostart();
+        self.commit_playback();
     }
 
     pub(crate) fn save_playlists(&self) {
@@ -201,6 +284,84 @@ impl Shell {
         if applied.is_some() && self.active.is_none() {
             self.stop();
         }
+    }
+
+    /// Runs a search once the person has stopped typing: each keystroke starts a timer, and
+    /// only the timer of the last keystroke does anything. `workshop` picks the box.
+    pub(crate) fn schedule_search(&mut self, workshop: bool, cx: &mut Context<Self>) {
+        self.search_epoch += 1;
+        let epoch = self.search_epoch;
+        // The Workshop search is a network request, so it waits a little longer.
+        let pause = Duration::from_millis(if workshop { 500 } else { 250 });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(pause).await;
+            let _ = this.update(cx, |shell, cx| {
+                if shell.search_epoch != epoch {
+                    return;
+                }
+                if workshop {
+                    shell.fetch_workshop(cx);
+                } else {
+                    shell.library_applied = shell.library_query.clone();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Deletes an installed wallpaper's folder, after stopping it on every monitor.
+    /// For a Workshop item that is still subscribed, Steam may download it again.
+    pub(crate) fn uninstall(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(wallpaper) = self.library.get(index) else { return };
+        let Some(dir) = wallpaper.dir.clone() else { return };
+        // Only ever delete what really is a wallpaper folder.
+        if !dir.join("project.json").is_file() {
+            self.status = "Not removed: this folder has no project.json".into();
+            return;
+        }
+        let key = wallpaper.key();
+        let title = wallpaper.title.clone();
+        let playing: Vec<String> =
+            self.screens.iter().filter(|&&(_, w)| w == index).map(|(screen, _)| screen.clone()).collect();
+        for screen in playing {
+            self.stop_screen(&screen);
+        }
+        self.uninstall_armed = None;
+        self.status = format!("Removing {title}...").into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let removed = cx
+                .background_executor()
+                .spawn(async move { std::fs::remove_dir_all(&dir).map_err(|error| error.to_string()) })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                match removed {
+                    Ok(()) => {
+                        // Library positions shift when one disappears, so follow the monitors by key.
+                        let playing: Vec<(String, String)> = shell
+                            .screens
+                            .iter()
+                            .filter_map(|(screen, i)| Some((screen.clone(), shell.library.get(*i)?.key())))
+                            .collect();
+                        shell.refresh_library();
+                        shell.screens = playing
+                            .into_iter()
+                            .filter_map(|(screen, key)| {
+                                Some((screen, shell.library.iter().position(|w| w.key() == key)?))
+                            })
+                            .collect();
+                        shell.meta.remove(&key);
+                        shell.refresh_active();
+                        shell.status = format!("Removed {title}").into();
+                    }
+                    Err(error) => shell.status = format!("Could not remove {title}: {error}").into(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn steam_api_key(&self) -> String {
@@ -323,7 +484,7 @@ impl Shell {
             for (screen, wallpaper, silent) in &plan {
                 let Some(dir) = self.library[*wallpaper].dir.clone() else { continue };
                 let audio = self.overrides.get(&self.library[*wallpaper].key()).cloned().unwrap_or_default();
-                let args = self.settings.renderer_args(&audio, *silent);
+                let args = self.settings.renderer_args(&audio, *silent, screen);
                 if let Err(error) = self.backend.ensure(screen, &dir, &args) {
                     self.status = format!("Could not start linux-wallpaperengine: {error}").into();
                     failed.push(screen.clone());
@@ -341,6 +502,10 @@ impl Shell {
         self.selected = Some(index);
         self.menu = None;
         self.popup = None;
+<<<<<<< HEAD
+=======
+        self.uninstall_armed = None;
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
         let wallpaper = &self.library[index];
         if let (Some(dir), false) = (wallpaper.dir.clone(), self.meta.contains_key(&wallpaper.key())) {
             let key = wallpaper.key();
@@ -727,18 +892,31 @@ impl Shell {
             _ => {}
         }
         self.playlists.remove(index);
+        // Scroll positions are kept by playlist position, which just shifted.
+        self.playlist_scrolls.borrow_mut().clear();
         self.save_playlists();
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The palette for this frame. "System" follows the desktop, and the window redraws when it changes.
+        let light = match self.settings.theme {
+            ThemeMode::Light => true,
+            ThemeMode::Dark => false,
+            ThemeMode::System => matches!(window.appearance(), WindowAppearance::Light | WindowAppearance::VibrantLight),
+        };
+        theme::set_light(light);
+        if !self.appearance_watched {
+            self.appearance_watched = true;
+            window.observe_window_appearance(|window, _| window.refresh()).detach();
+        }
         let content = match self.page {
             Page::Installed => self.installed(window, cx).into_any_element(),
             Page::Workshop => self.workshop_page(window, cx).into_any_element(),
             Page::Playlists => self.playlists_page(window, cx),
             Page::Displays => self.displays_page(cx).into_any_element(),
-            Page::Settings => self.settings_page(cx).into_any_element(),
+            Page::Settings => self.settings_page(window, cx).into_any_element(),
         };
         let details = self
             .selected
@@ -764,17 +942,18 @@ impl Render for Shell {
             .with_priority(1)
         });
 
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .bg(linear_gradient(
+        let root = div().size_full().relative().flex().flex_col();
+        let root = if self.settings.background_gradient {
+            root.bg(linear_gradient(
                 160.,
-                linear_color_stop(rgb(0x12232f), 0.),
-                linear_color_stop(rgb(theme::BG), 0.55),
+                linear_color_stop(rgb(theme::glow()), 0.),
+                linear_color_stop(rgb(theme::bg()), 0.55),
             ))
-            .text_color(rgb(theme::FG))
+        } else {
+            root.bg(rgb(theme::bg()))
+        };
+        root
+            .text_color(rgb(theme::fg()))
             .text_sm()
             .child(
                 div()

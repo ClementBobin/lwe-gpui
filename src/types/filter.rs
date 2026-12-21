@@ -82,7 +82,29 @@ pub const WORKSHOP_RESOLUTIONS: [&str; 7] = [
     "1920 x 1080",
     "2560 x 1440",
     "3840 x 2160",
+<<<<<<< HEAD
     "Other resolution",
+=======
+    "Ultrawide Standard Definition",
+    "Ultrawide 2560 x 1080",
+    "Ultrawide 3440 x 1440",
+    "Dual Standard Definition",
+    "Dual 3840 x 1080",
+    "Dual 5120 x 1440",
+    "Dual 7680 x 2160",
+    "Triple Standard Definition",
+    "Triple 4096 x 768",
+    "Triple 5760 x 1080",
+    "Triple 7680 x 1440",
+    "Triple 11520 x 2160",
+    "Portrait Standard Definition",
+    "Portrait 720 x 1280",
+    "Portrait 1080 x 1920",
+    "Portrait 1440 x 2560",
+    "Portrait 2160 x 3840",
+    "Other resolution",
+    "Dynamic resolution",
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
 ];
 
 /// True for tags that already have their own category, so the Tags list leaves them out.

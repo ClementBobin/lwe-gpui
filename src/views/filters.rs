@@ -81,8 +81,13 @@ impl Shell {
                         .rounded_md()
                         .cursor_pointer()
                         .text_xs()
+<<<<<<< HEAD
                         .hover(|style| style.bg(rgb(theme::RAISED)))
                         .child(icon("x", 12., theme::FG))
+=======
+                        .hover(|style| style.bg(rgb(theme::raised())))
+                        .child(icon("x", 12., theme::fg()))
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
                         .child("Clear All")
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.current_filters_mut().clear();
@@ -111,7 +116,11 @@ impl Shell {
                     .flex_col()
                     .flex_none()
                     .border_t_1()
+<<<<<<< HEAD
                     .border_color(rgb(theme::LINE))
+=======
+                    .border_color(rgb(theme::line()))
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
                     .pb_1()
                     .child(
                         div()
@@ -149,9 +158,15 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .rounded_xl()
+<<<<<<< HEAD
                     .bg(rgb(theme::CARD))
                     .border_1()
                     .border_color(rgb(theme::LINE))
+=======
+                    .bg(rgb(theme::card()))
+                    .border_1()
+                    .border_color(rgb(theme::line()))
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
                     .child(header)
                     .children(blocks),
             )
@@ -203,7 +218,11 @@ impl Shell {
                         .flex()
                         .items_center()
                         .gap_2()
+<<<<<<< HEAD
                         .child(icon("arrow-up-down", 14., theme::MUTED))
+=======
+                        .child(icon("arrow-up-down", 14., theme::muted()))
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
                         .child(if desc { "Descending" } else { "Ascending" }),
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -224,9 +243,15 @@ impl Shell {
                     .gap_1()
                     .p_1()
                     .rounded_xl()
+<<<<<<< HEAD
                     .bg(rgb(theme::CARD))
                     .border_1()
                     .border_color(rgb(theme::LINE))
+=======
+                    .bg(rgb(theme::card()))
+                    .border_1()
+                    .border_color(rgb(theme::line()))
+>>>>>>> 0ebac353d4e373c64a9c0deed51e21b1e74d3289
                     .child(div().h(px(28.)).flex().items_center().px_3().child(popup_label("SORT BY")))
                     .child(popup_rule())
                     .children(items)

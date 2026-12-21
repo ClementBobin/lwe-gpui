@@ -7,9 +7,13 @@ use crate::types::Wallpaper;
 /// An image file, or a gradient (colored by `seed`) when there is none.
 pub fn picture(path: Option<&Path>, seed: usize) -> AnyElement {
     match path {
+        // The id matters: gpui only advances the frames of an animated image (GIF) when the
+        // image has an element id to keep its frame counter under. Only the images that are
+        // being painted animate, so cards scrolled out of view cost nothing.
         Some(path) => img(path.to_path_buf())
             .size_full()
             .object_fit(ObjectFit::Cover)
+            .id(("preview", seed))
             .into_any_element(),
         None => {
             let hue = (seed as f32 * 0.137).fract();
