@@ -47,6 +47,7 @@ impl Shell {
                     .child(icon(page.icon(), 17., if active { theme::ACCENT } else { theme::MUTED }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.page = page;
+                        this.popup = None;
                         if page == Page::Workshop && !this.workshop.loaded {
                             this.fetch_workshop(cx);
                         }

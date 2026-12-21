@@ -1,4 +1,4 @@
-use gpui::{Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use gpui::{Div, ElementId, SharedString, Stateful, div, prelude::*, px, rgb};
 
 use crate::{theme, ui::icon};
 
@@ -81,7 +81,7 @@ pub fn icon_button(id: impl Into<ElementId>, icon_name: &'static str) -> Statefu
 pub fn pill(
     id: impl Into<ElementId>,
     icon_name: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     chevron: bool,
     on: bool,
 ) -> Stateful<Div> {
@@ -94,6 +94,6 @@ pub fn pill(
         .text_color(rgb(color))
         .hover(|style| style.bg(rgb(theme::RAISED)))
         .child(icon(icon_name, 14., color))
-        .child(label)
+        .child(label.into())
         .children(chevron.then(|| icon("chevron-down", 13., theme::MUTED)))
 }

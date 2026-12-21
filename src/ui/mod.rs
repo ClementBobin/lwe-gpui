@@ -3,6 +3,7 @@
 mod artwork;
 mod button;
 mod icon;
+mod popup;
 mod slider;
 mod form;
 mod text;
@@ -11,6 +12,7 @@ mod text_input;
 pub use artwork::{artwork, picture};
 pub use button::{button, danger_button, ghost_button, icon_button, pill, primary_button};
 pub use icon::icon;
+pub use popup::{color_dot, popup_item, popup_label, popup_rule};
 pub use slider::slider;
 pub use form::{row, section, switch};
 pub use text::{fact, fact_icon, heading};

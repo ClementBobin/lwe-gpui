@@ -2,13 +2,14 @@
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use gpui::{
-    Context, FocusHandle, IntoElement, Render, SharedString, Window, div, linear_color_stop, linear_gradient,
-    prelude::*, rgb,
+    ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, deferred, div, linear_color_stop,
+    linear_gradient, prelude::*, rgb,
 };
 
 use crate::{
@@ -22,8 +23,8 @@ use crate::{
     },
     theme,
     types::{
-        Compat, CompatRecord, WallpaperMeta, WallpaperOverride, Command, Display, KindFilter, Page, Playlist, PlaylistDraft, Running, Settings, Wallpaper,
-        WorkshopState,
+        Command, Compat, CompatRecord, Display, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
+        Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
     },
 };
 
@@ -32,11 +33,17 @@ pub struct Shell {
     /// False when the library is made of placeholders.
     pub(crate) real: bool,
     pub(crate) page: Page,
-    pub(crate) filter: KindFilter,
+    /// Filters of the Installed screen (the Workshop keeps its own in `workshop.filters`).
+    pub(crate) filters: Filters,
     pub(crate) selected: Option<usize>,
-    /// Search text and sort direction of the Installed screen.
+    /// Search text, sort order and sort direction of the Installed screen.
     pub(crate) library_query: String,
+    pub(crate) library_sort: LibrarySort,
     pub(crate) sort_desc: bool,
+    /// The menu that floats over the page (filters, sort, or an Apply monitor list).
+    pub(crate) popup: Option<Popup>,
+    /// True while a background thread reads the size and resolution of every wallpaper.
+    pub(crate) meta_loading: bool,
     /// Whether the renderer log window is open.
     pub(crate) show_logs: bool,
     /// Which wallpaper (library position) each monitor shows, by monitor name.
@@ -80,9 +87,35 @@ pub struct Shell {
 /// A dropdown that opens inside the details panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DetailsMenu {
-    Apply,
     Compat,
     Scaling,
+}
+
+/// What an Apply button applies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ApplyTarget {
+    /// A wallpaper, by library position.
+    Wallpaper(usize),
+    /// A playlist, by position in the list.
+    Playlist(usize),
+}
+
+/// Where an Apply goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Screens {
+    /// The monitor that is the current target (what the main button does).
+    Current,
+    One(usize),
+    All,
+}
+
+/// The one menu that can float over the page at a time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Popup {
+    Filters,
+    Sort,
+    /// The monitor list behind the chevron of an Apply button.
+    Apply(ApplyTarget),
 }
 
 /// Which way to move in a rotating playlist.
@@ -112,10 +145,13 @@ impl Shell {
             library,
             real,
             page: Page::Installed,
-            filter: KindFilter::All,
+            filters: Filters::default(),
             selected: None,
             library_query: String::new(),
+            library_sort: LibrarySort::Name,
             sort_desc: false,
+            popup: None,
+            meta_loading: false,
             show_logs: false,
             screens: Vec::new(),
             overrides: config::load("overrides.json"),
@@ -180,6 +216,7 @@ impl Shell {
         let key = self.steam_api_key();
         let sort = self.workshop.sort;
         let query = self.workshop.query.clone();
+        let filters = self.workshop.filters.clone();
         self.workshop.loaded = true;
         self.workshop.loading = true;
         self.workshop.error = None;
@@ -191,7 +228,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { workshop::search(&key, sort, &query) })
+                .spawn(async move { workshop::search(&key, sort, &query, &filters) })
                 .await;
             let _ = this.update(cx, |shell, cx| {
                 if shell.workshop.request != request {
@@ -303,6 +340,7 @@ impl Shell {
     pub(crate) fn select(&mut self, index: usize) {
         self.selected = Some(index);
         self.menu = None;
+        self.popup = None;
         let wallpaper = &self.library[index];
         if let (Some(dir), false) = (wallpaper.dir.clone(), self.meta.contains_key(&wallpaper.key())) {
             let key = wallpaper.key();
@@ -463,6 +501,21 @@ impl Shell {
         self.assign(all, index);
     }
 
+    /// What an Apply button does: apply the wallpaper or start the playlist on the current
+    /// monitor, on a chosen one (which also becomes the target), or on all of them.
+    pub(crate) fn run_apply(&mut self, target: ApplyTarget, screens: Screens) {
+        self.popup = None;
+        if let Screens::One(display) = screens {
+            self.set_target(display);
+        }
+        let all = screens == Screens::All;
+        match target {
+            ApplyTarget::Wallpaper(index) if all => self.apply_all(index),
+            ApplyTarget::Wallpaper(index) => self.apply(index),
+            ApplyTarget::Playlist(index) => self.start_playlist(index, all),
+        }
+    }
+
     fn assign(&mut self, names: Vec<String>, index: usize) {
         self.running = None;
         self.history.clear();
@@ -491,7 +544,7 @@ impl Shell {
             .collect()
     }
 
-    pub(crate) fn start_playlist(&mut self, index: usize) {
+    pub(crate) fn start_playlist(&mut self, index: usize, all: bool) {
         let playlist = self.playlists[index].clone();
         let items = self.playlist_items(&playlist);
         if items.is_empty() {
@@ -499,10 +552,14 @@ impl Shell {
             return;
         }
         let first = if playlist.random { items[random_below(items.len())] } else { items[0] };
-        self.apply(first);
+        if all {
+            self.apply_all(first);
+        } else {
+            self.apply(first);
+        }
         // `apply` ends any playlist, so mark this one as running only afterwards.
         if self.active == Some(first) {
-            self.running = Some(Running { playlist: index, since: Instant::now() });
+            self.running = Some(Running { playlist: index, since: Instant::now(), all });
         }
     }
 
@@ -533,7 +590,11 @@ impl Shell {
                 None => items[position.map_or(0, |p| p + items.len() - 1) % items.len()],
             },
         };
-        self.apply(next);
+        if run.all {
+            self.apply_all(next);
+        } else {
+            self.apply(next);
+        }
         if self.active == Some(next) {
             history.drain(..history.len().saturating_sub(50));
             self.history = history;
@@ -544,6 +605,7 @@ impl Shell {
     /// Called once a second: updates the tray and moves on when the interval is over.
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.sync_tray();
+        self.load_missing_meta(cx);
         let classified = self.auto_classify();
         // The tick that ends a scan must repaint too, so check before polling.
         let scanning = self.scan.is_some();
@@ -558,6 +620,46 @@ impl Shell {
         }
         self.step_playlist(Step::Next);
         cx.notify();
+    }
+
+    /// Reads the size, resolution and dates of every wallpaper that has none yet, on a
+    /// background thread. The resolution filter and the Size / Date Added sorts need them
+    /// for the whole library, not only for the wallpaper that is selected.
+    fn load_missing_meta(&mut self, cx: &mut Context<Self>) {
+        if self.meta_loading {
+            return;
+        }
+        let missing: Vec<(String, PathBuf)> = self
+            .library
+            .iter()
+            .filter_map(|wallpaper| {
+                let key = wallpaper.key();
+                if self.meta.contains_key(&key) {
+                    return None;
+                }
+                Some((key, wallpaper.dir.clone()?))
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.meta_loading = true;
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    missing.into_iter().map(|(key, dir)| (key, meta::read(&dir))).collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                for (key, found) in read {
+                    shell.meta.entry(key).or_insert(found);
+                }
+                shell.meta_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Pushes the current state to the tray menu (only sent when it changed).
@@ -576,7 +678,7 @@ impl Shell {
     /// Runs a tray command. `ShowWindow` and `Quit` are handled by `main`.
     pub(crate) fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
-            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i),
+            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i, false),
             Command::Stop => self.stop(),
             Command::Next => self.step_playlist(Step::Next),
             Command::Previous => self.step_playlist(Step::Previous),
@@ -644,6 +746,23 @@ impl Render for Shell {
             .map(|index| self.details(index, cx));
         let status_bar = self.settings.show_status_bar.then(|| self.status_bar(cx));
         let logs = self.show_logs.then(|| self.logs_modal(cx));
+        // While a menu is open, a see-through layer under it catches the click that closes it.
+        let backdrop = self.popup.is_some().then(|| {
+            deferred(
+                div()
+                    .id("popup-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .occlude()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.popup = None;
+                        cx.notify();
+                    })),
+            )
+            .with_priority(1)
+        });
 
         div()
             .size_full()
@@ -668,5 +787,6 @@ impl Render for Shell {
             )
             .children(status_bar)
             .children(logs)
+            .children(backdrop)
     }
 }

@@ -1,7 +1,7 @@
 use gpui::{AnyElement, ClickEvent, Context, Div, Stateful, Window, div, prelude::*, px, rgb};
 
 use crate::{
-    app::Shell,
+    app::{ApplyTarget, Shell},
     theme,
     ui::{artwork, danger_button, heading, icon, icon_button, primary_button},
 };
@@ -65,21 +65,16 @@ impl Shell {
                         div()
                             .flex()
                             .gap_2()
-                            .child(
-                                if running {
-                                    danger_button(("play", index), Some("square"), "Stop")
-                                } else {
-                                    primary_button(("play", index), Some("monitor"), "Apply")
-                                }
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    if running {
+                            .child(if running {
+                                danger_button(("play", index), Some("square"), "Stop")
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.stop();
-                                    } else {
-                                        this.start_playlist(index);
-                                    }
-                                    cx.notify();
-                                })),
-                            )
+                                        cx.notify();
+                                    }))
+                                    .into_any_element()
+                            } else {
+                                self.apply_button(ApplyTarget::Playlist(index), cx).into_any_element()
+                            })
                             .child(icon_button(("edit", index), "pencil").on_click(cx.listener(
                                 move |this, _: &ClickEvent, _, cx| {
                                     this.edit_playlist(index);

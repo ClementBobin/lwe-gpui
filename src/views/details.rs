@@ -1,7 +1,7 @@
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, hsla, prelude::*, px, rgb};
 
 use crate::{
-    app::{DetailsMenu, Shell},
+    app::{ApplyTarget, DetailsMenu, Shell},
     system::meta::format_size,
     theme,
     types::{Compat, Scaling, WallpaperOverride},
@@ -60,7 +60,6 @@ impl Shell {
         let key = wallpaper.key();
         let overrides = self.overrides.get(&key).cloned().unwrap_or_default();
         let meta = self.meta.get(&key);
-        let playing_on_target = self.active == Some(index);
         let playing_anywhere = self.screens.iter().any(|&(_, w)| w == index);
 
         let cover = div()
@@ -79,6 +78,7 @@ impl Shell {
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.selected = None;
                             this.menu = None;
+                            this.popup = None;
                             cx.notify();
                         })),
                 ),
@@ -90,42 +90,11 @@ impl Shell {
             .child(div().text_lg().font_weight(FontWeight::BOLD).child(wallpaper.title.clone()))
             .child(div().text_color(rgb(theme::MUTED)).child(format!("by {}", wallpaper.author)));
 
-        // Apply, its monitor menu, and Stop.
-        let blue = |id: &'static str| {
-            div()
-                .id(id)
-                .h(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .rounded_lg()
-                .cursor_pointer()
-                .bg(rgb(theme::ACCENT))
-                .text_color(rgb(theme::ACCENT_FG))
-                .hover(|style| style.bg(rgb(theme::ACCENT_HOVER)))
-        };
-        let apply_menu_open = self.menu == Some(DetailsMenu::Apply);
+        // Apply with its monitor chevron, and Stop.
         let apply_row = div()
             .flex()
             .gap_1()
-            .child(
-                blue("apply")
-                    .flex_1()
-                    .child(icon("monitor", 15., theme::ACCENT_FG))
-                    .child("Apply")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.apply(index);
-                        this.menu = None;
-                        cx.notify();
-                    })),
-            )
-            .child(blue("apply-menu").w(px(32.)).child(icon("chevron-down", 15., theme::ACCENT_FG)).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.menu = if this.menu == Some(DetailsMenu::Apply) { None } else { Some(DetailsMenu::Apply) };
-                    cx.notify();
-                }),
-            ))
+            .child(self.apply_button(ApplyTarget::Wallpaper(index), cx).flex_1())
             .child(
                 div()
                     .id("stop")
@@ -150,33 +119,6 @@ impl Shell {
                         cx.notify();
                     })),
             );
-
-        let apply_menu = apply_menu_open.then(|| {
-            let mut items: Vec<Stateful<Div>> = self
-                .displays
-                .iter()
-                .enumerate()
-                .map(|(i, display)| {
-                    option(("apply-to", i), self.target == i && playing_on_target, div().child(format!("Apply to {}", display.name)))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_target(i);
-                            this.apply(index);
-                            this.menu = None;
-                            cx.notify();
-                        }))
-                })
-                .collect();
-            if self.displays.len() > 1 {
-                items.push(option(("apply-to", usize::MAX), false, div().child("Apply to all monitors")).on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.apply_all(index);
-                        this.menu = None;
-                        cx.notify();
-                    }),
-                ));
-            }
-            div().flex().flex_col().p_1().rounded_lg().bg(rgb(theme::BG)).border_1().border_color(rgb(theme::LINE)).children(items)
-        });
 
         // Type / Resolution / Size.
         let mut kind = wallpaper.kind.clone();
@@ -232,7 +174,6 @@ impl Shell {
             .child(cover)
             .child(title)
             .child(apply_row)
-            .children(apply_menu)
             .child(divider())
             .child(facts)
             .children(tags_block)

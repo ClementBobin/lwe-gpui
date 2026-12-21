@@ -4,14 +4,55 @@ use gpui::{
 };
 
 use crate::{
-    app::Shell,
+    app::{ApplyTarget, Shell},
     system::workshop,
     theme,
-    types::WorkshopSort,
+    types::{
+        AgeRating, FilterGroup, KINDS, WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopSort, kind_label, normalize,
+    },
     ui::{button, edit_text, fact, heading, picture, text_field},
+    views::filters::{FilterOption, FilterSection},
 };
 
 impl Shell {
+    /// The categories of the Workshop filter menu: Steam's own tag lists.
+    fn workshop_filter_sections(&self) -> Vec<FilterSection> {
+        vec![
+            FilterSection {
+                title: "TAGS",
+                group: FilterGroup::Tags,
+                options: WORKSHOP_TAGS
+                    .iter()
+                    .map(|tag| FilterOption { key: tag.to_lowercase(), label: tag.to_string(), dot: None })
+                    .collect(),
+            },
+            FilterSection {
+                title: "RESOLUTION",
+                group: FilterGroup::Resolution,
+                options: WORKSHOP_RESOLUTIONS
+                    .iter()
+                    .map(|tag| FilterOption { key: normalize(tag), label: tag.to_string(), dot: None })
+                    .collect(),
+            },
+            FilterSection {
+                title: "AGE RATING",
+                group: FilterGroup::Rating,
+                options: AgeRating::ALL
+                    .iter()
+                    .map(|rating| FilterOption { key: rating.key(), label: rating.label().to_string(), dot: None })
+                    .collect(),
+            },
+            FilterSection {
+                title: "TYPE",
+                group: FilterGroup::Kind,
+                options: KINDS
+                    .iter()
+                    .map(|kind| FilterOption { key: kind.to_string(), label: kind_label(kind), dot: None })
+                    .collect(),
+            },
+        ]
+    }
+
     fn workshop_card(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let item = &self.workshop.items[index];
         let selected = self.workshop.selected == Some(index);
@@ -52,6 +93,10 @@ impl Shell {
         let installed = self.library.iter().any(|w| w.key() == item.id);
         let downloading = self.workshop.downloading.as_deref() == Some(item.id.as_str());
         let description: String = item.description.chars().take(300).collect();
+
+        // Once downloaded, the wallpaper can be applied from here, to one monitor or all.
+        let installed_at = self.library.iter().position(|w| w.key() == item.id);
+        let apply = installed_at.map(|library_index| self.apply_button(ApplyTarget::Wallpaper(library_index), cx));
 
         let open_id = item.id.clone();
         let open = button("open-in-steam", if installed { "Installed" } else { "Open in Steam" }, !installed)
@@ -101,6 +146,7 @@ impl Shell {
                     .child(picture(item.preview.as_deref(), index)),
             )
             .child(div().text_lg().font_weight(FontWeight::BOLD).child(item.title.clone()))
+            .children(apply)
             .child(open)
             .children(download)
             .children(self.workshop.notice.clone().map(|notice| div().text_color(rgb(theme::MUTED)).child(notice)))
@@ -126,14 +172,20 @@ impl Shell {
                     cx.notify();
                 }
             }));
-        let sorts = div().flex().gap_1().children(WorkshopSort::ALL.iter().enumerate().map(|(i, &sort)| {
-            button(("workshop-sort", i), sort.label(), state.sort == sort).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.workshop.sort = sort;
-                    this.fetch_workshop(cx);
-                },
-            ))
-        }));
+        let room = f32::from(window.viewport_size().height) - 170.;
+        let filter = self.filter_menu(self.workshop_filter_sections(), room, cx);
+        let sort = self.sort_menu(
+            state.sort.label(),
+            "arrow-down",
+            WorkshopSort::ALL.iter().map(|sort| sort.label()).collect(),
+            WorkshopSort::ALL.iter().position(|&sort| sort == state.sort).unwrap_or(0),
+            None,
+            |this, i, cx| {
+                this.workshop.sort = WorkshopSort::ALL[i];
+                this.fetch_workshop(cx);
+            },
+            cx,
+        );
 
         let (message, color) = match (&state.error, state.loading) {
             (Some(error), _) => (error.clone(), 0xf87171),
@@ -162,7 +214,7 @@ impl Shell {
                                 |this, _: &ClickEvent, _, cx| this.fetch_workshop(cx),
                             ))),
                     )
-                    .child(div().flex().flex_wrap().items_center().gap_3().child(search).child(sorts))
+                    .child(div().flex().items_center().gap_2().child(search).child(filter).child(sort))
                     .child(div().text_color(rgb(color)).child(message))
                     .child(
                         uniform_list(
