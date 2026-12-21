@@ -1,6 +1,7 @@
 //! The root view and the state shared by every screen.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     path::PathBuf,
     sync::Arc,
@@ -8,6 +9,7 @@ use std::{
 };
 
 use gpui::{
+    ScrollHandle,
     ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, WindowAppearance, deferred, div, linear_color_stop,
     linear_gradient, prelude::*, rgb,
 };
@@ -48,6 +50,8 @@ pub struct Shell {
     pub(crate) sort_desc: bool,
     /// The menu that floats over the page (filters, sort, or an Apply monitor list).
     pub(crate) popup: Option<Popup>,
+    /// Horizontal scroll position of each playlist's wallpaper row, by playlist position.
+    pub(crate) playlist_scrolls: RefCell<Vec<ScrollHandle>>,
     /// True while a background thread reads the size and resolution of every wallpaper.
     pub(crate) meta_loading: bool,
     /// Whether the renderer log window is open.
@@ -134,6 +138,8 @@ pub enum Popup {
     Apply(ApplyTarget),
     /// A drop-down of the Settings page.
     Setting(SettingMenu),
+    /// The Edit / Delete menu behind the three dots of a playlist.
+    Playlist(usize),
 }
 
 /// The drop-downs of the Settings page.
@@ -180,6 +186,7 @@ impl Shell {
             library_sort: LibrarySort::Name,
             sort_desc: false,
             popup: None,
+            playlist_scrolls: RefCell::new(Vec::new()),
             meta_loading: false,
             show_logs: false,
             screens: Vec::new(),
@@ -859,6 +866,8 @@ impl Shell {
             _ => {}
         }
         self.playlists.remove(index);
+        // Scroll positions are kept by playlist position, which just shifted.
+        self.playlist_scrolls.borrow_mut().clear();
         self.save_playlists();
     }
 }
