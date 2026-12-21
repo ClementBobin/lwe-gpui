@@ -25,6 +25,17 @@ pub fn detect() -> (Vec<Display>, bool) {
     }
 }
 
+/// "WAYLAND", "X11" or "NO DISPLAY", for the badge of the Displays page.
+pub fn session_name(detected: bool) -> &'static str {
+    if !detected {
+        "NO DISPLAY"
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
+        "WAYLAND"
+    } else {
+        "X11"
+    }
+}
+
 fn detect_real() -> Option<Vec<Display>> {
     let wayland_session = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let native = if wayland_session {

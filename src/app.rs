@@ -92,6 +92,8 @@ pub struct Shell {
     pub(crate) window_size_focus: FocusHandle,
     /// Set once the window has been asked to tell us when the desktop theme changes.
     pub(crate) appearance_watched: bool,
+    /// Displays page: the monitor whose details are open.
+    pub(crate) display_open: Option<usize>,
     pub(crate) tray_expanded: bool,
     pub(crate) window_expanded: bool,
     pub(crate) backend: Backend,
@@ -205,6 +207,7 @@ impl Shell {
             window_size_draft: Settings::load().window_size,
             window_size_focus: cx.focus_handle(),
             appearance_watched: false,
+            display_open: None,
             tray_expanded: true,
             window_expanded: true,
             backend: Backend::default(),
@@ -451,7 +454,7 @@ impl Shell {
             for (screen, wallpaper, silent) in &plan {
                 let Some(dir) = self.library[*wallpaper].dir.clone() else { continue };
                 let audio = self.overrides.get(&self.library[*wallpaper].key()).cloned().unwrap_or_default();
-                let args = self.settings.renderer_args(&audio, *silent);
+                let args = self.settings.renderer_args(&audio, *silent, screen);
                 if let Err(error) = self.backend.ensure(screen, &dir, &args) {
                     self.status = format!("Could not start linux-wallpaperengine: {error}").into();
                     failed.push(screen.clone());

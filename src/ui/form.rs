@@ -2,52 +2,6 @@ use gpui::{Div, ElementId, FontWeight, IntoElement, Stateful, div, prelude::*, p
 
 use crate::{theme, ui::icon};
 
-/// The icon shown next to a section title.
-fn section_icon(title: &str) -> Option<&'static str> {
-    match title {
-        "General" => Some("settings"),
-        "Audio" => Some("volume-2"),
-        "Display" | "Monitors" | "Monitor layout" => Some("monitor"),
-        "Performance" => Some("gauge"),
-        "Compatibility" => Some("shield-check"),
-        _ => None,
-    }
-}
-
-/// A card with a title and rows separated by thin lines.
-pub fn section(title: &'static str, rows: Vec<Div>) -> Div {
-    let header = div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .py_3()
-        .children(section_icon(title).map(|name| {
-            div()
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .bg(rgb(theme::raised()))
-                .child(icon(name, 16., theme::muted()))
-        }))
-        .child(div().text_base().font_weight(FontWeight::BOLD).child(title));
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .rounded_xl()
-        .overflow_hidden()
-        .bg(rgb(theme::card()))
-        .border_1()
-        .border_color(rgb(theme::line()))
-        .child(header)
-        .children(rows.into_iter().map(|row| {
-            row.px_4().py_3().border_t_1().border_color(rgb(theme::line()))
-        }))
-}
-
 /// A label on the left and a control on the right.
 pub fn row(label: &'static str, control: impl IntoElement) -> Div {
     row_with(label, control)

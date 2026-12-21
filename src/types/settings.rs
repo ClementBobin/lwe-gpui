@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{config, types::WallpaperOverride};
@@ -119,6 +121,8 @@ pub struct Settings {
     pub minimize_on_startup: bool,
     pub theme: ThemeMode,
     pub grid_size: GridSize,
+    /// Scaling chosen for one monitor (by name); monitors not listed use `scaling`.
+    pub monitor_scaling: HashMap<String, Scaling>,
     /// The tinted gradient behind the app; off gives a flat background.
     pub background_gradient: bool,
     /// Run the renderer in a normal window (`--window`) instead of on the desktop background.
@@ -152,6 +156,7 @@ impl Default for Settings {
             minimize_on_startup: false,
             theme: ThemeMode::System,
             grid_size: GridSize::Medium,
+            monitor_scaling: HashMap::new(),
             background_gradient: true,
             window_mode: false,
             window_size: String::new(),
@@ -172,9 +177,9 @@ impl Settings {
 
     /// Command line options for linux-wallpaperengine. Check them with `--help`.
     ///
-    /// `audio` holds the per-wallpaper overrides (audio, scaling, mouse, parallax). `silent` forces silence
+    /// `audio` holds the per-wallpaper overrides (audio, scaling, mouse, parallax); `screen` is the monitor it runs on. `silent` forces silence
     /// whatever the settings say (used when the same wallpaper already plays sound on another monitor).
-    pub fn renderer_args(&self, audio: &WallpaperOverride, silent: bool) -> Vec<String> {
+    pub fn renderer_args(&self, audio: &WallpaperOverride, silent: bool, screen: &str) -> Vec<String> {
         let volume = audio.volume.unwrap_or(self.volume);
         let muted = silent || audio.muted.unwrap_or(self.mute_audio);
         let reactive = audio.reactive.unwrap_or(self.audio_reactive);
@@ -182,7 +187,13 @@ impl Settings {
             "--fps".to_string(),
             self.fps.to_string(),
             "--scaling".to_string(),
-            audio.scaling.unwrap_or(self.scaling).flag().to_string(),
+            // A wallpaper's own scaling wins over the monitor's, which wins over the global one.
+            audio
+                .scaling
+                .or_else(|| self.monitor_scaling.get(screen).copied())
+                .unwrap_or(self.scaling)
+                .flag()
+                .to_string(),
             "--volume".to_string(),
             volume.to_string(),
         ];
