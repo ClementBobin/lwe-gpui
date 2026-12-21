@@ -11,6 +11,7 @@
 - [] Display split/group
 - [] clone single wallpaper/stetch single wallpaper/wallpaper per display?
 - [] advance details options
+- [] hidden wallpaper like on steam for games?
 
 # System tray:
 - [] random wallpaper (system tray)
