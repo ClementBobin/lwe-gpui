@@ -16,7 +16,7 @@ use ureq::Agent;
 use crate::{
     config,
     library::WORKSHOP,
-    types::{WorkshopItem, WorkshopSort},
+    types::{Filters, WorkshopItem, WorkshopSort},
 };
 
 const WALLPAPER_ENGINE: &str = "431960";
@@ -32,7 +32,8 @@ fn plain(text: &str) -> bool {
 }
 
 /// Searches the Workshop (first page) and downloads the preview images.
-pub fn search(key: &str, sort: WorkshopSort, query: &str) -> Result<Vec<WorkshopItem>, String> {
+/// `filters` goes to Steam as required tags where it can, and is applied again to what comes back.
+pub fn search(key: &str, sort: WorkshopSort, query: &str, filters: &Filters) -> Result<Vec<WorkshopItem>, String> {
     if key.is_empty() {
         return Err("Browsing needs a Steam Web API key. Get one at steamcommunity.com/dev/apikey, \
                     then set steam_api_key in ~/.config/lwe-gpui/settings.json (or STEAM_API_KEY)."
@@ -41,7 +42,7 @@ pub fn search(key: &str, sort: WorkshopSort, query: &str) -> Result<Vec<Workshop
     let query = query.trim();
     // 12 = ranked by text search.
     let query_type = if query.is_empty() { sort.query_type() } else { 12 };
-    let mut params = vec![
+    let mut params: Vec<(String, String)> = [
         ("key", key.to_string()),
         ("appid", WALLPAPER_ENGINE.to_string()),
         ("query_type", query_type.to_string()),
@@ -50,12 +51,22 @@ pub fn search(key: &str, sort: WorkshopSort, query: &str) -> Result<Vec<Workshop
         ("return_tags", "true".to_string()),
         ("return_previews", "true".to_string()),
         ("return_short_description", "true".to_string()),
-    ];
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_string(), value))
+    .collect();
     if query.is_empty() && sort == WorkshopSort::Trending {
-        params.push(("days", "7".to_string()));
+        params.push(("days".into(), "7".into()));
     }
     if !query.is_empty() {
-        params.push(("search_text", query.to_string()));
+        params.push(("search_text".into(), query.to_string()));
+    }
+    let required = filters.server_tags();
+    if !required.is_empty() {
+        params.push(("match_all_tags".into(), "true".into()));
+        for (i, tag) in required.into_iter().enumerate() {
+            params.push((format!("requiredtags[{i}]"), tag));
+        }
     }
 
     // Error texts must never contain the key.
@@ -93,6 +104,7 @@ pub fn search(key: &str, sort: WorkshopSort, query: &str) -> Result<Vec<Workshop
             Some((item, file["preview_url"].as_str().map(str::to_string)))
         })
         .filter(|(item, _)| plain(&item.id))
+        .filter(|(item, _)| filters.matches_workshop(&item.tags))
         .collect();
 
     std::thread::scope(|scope| {

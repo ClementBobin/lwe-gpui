@@ -3,11 +3,16 @@ use gpui::{
     linear_gradient, prelude::*, px, rgb, uniform_list,
 };
 
+use std::collections::HashMap;
+
 use crate::{
     app::Shell,
     theme,
-    types::{Compat, KindFilter},
-    ui::{artwork, edit_text, ghost_button, heading, icon, pill, search_field},
+    types::{
+        AgeRating, Compat, FilterGroup, KINDS, LibrarySort, Wallpaper, is_category_tag, kind_label, normalize,
+    },
+    ui::{artwork, edit_text, ghost_button, heading, icon, search_field},
+    views::filters::{FilterOption, FilterSection},
 };
 
 impl Shell {
@@ -83,18 +88,125 @@ impl Shell {
             }))
     }
 
-    /// Library positions that pass the type filter and the search, in the chosen order.
+    /// "3840x2160", or "Unknown" until the size has been read (or when there is no image or video).
+    fn resolution_label(&self, wallpaper: &Wallpaper) -> String {
+        self.meta
+            .get(&wallpaper.key())
+            .and_then(|meta| meta.resolution)
+            .map_or_else(|| "Unknown".to_string(), |(width, height)| format!("{width}x{height}"))
+    }
+
+    /// Whether the wallpaper at library position `index` passes every filter.
+    fn passes_filters(&self, index: usize) -> bool {
+        let wallpaper = &self.library[index];
+        let filters = &self.filters;
+        if filters.count() == 0 {
+            return true;
+        }
+        let tags: Vec<String> = wallpaper.tag_list().iter().map(|tag| tag.to_lowercase()).collect();
+        let status = self.compat.get(&wallpaper.key()).map_or(Compat::Unknown, |record| record.status);
+        filters.allows(FilterGroup::Tags, &tags)
+            && filters.allows(FilterGroup::Compat, &[status.label().to_lowercase()])
+            && filters.allows(FilterGroup::Resolution, &[normalize(&self.resolution_label(wallpaper))])
+            && filters.allows(FilterGroup::Rating, &[wallpaper.rating.key()])
+            && filters.allows(FilterGroup::Kind, std::slice::from_ref(&wallpaper.kind))
+    }
+
+    /// Library positions that pass the filters and the search, in the chosen order.
     fn shown_wallpapers(&self) -> Vec<usize> {
-        let query = self.library_query.trim().to_lowercase();
+        let query = self.library_applied.trim().to_lowercase();
         let mut shown: Vec<usize> = (0..self.library.len())
-            .filter(|&i| self.filter.matches(&self.library[i].kind))
+            .filter(|&i| self.passes_filters(i))
             .filter(|&i| query.is_empty() || self.library[i].title.to_lowercase().contains(&query))
             .collect();
-        shown.sort_by_key(|&i| self.library[i].title.to_lowercase());
+        // What is not read yet counts as 0, so it sorts last when descending.
+        let number = |i: usize, read: fn(&crate::types::WallpaperMeta) -> u64| {
+            self.meta.get(&self.library[i].key()).map_or(0, read)
+        };
+        shown.sort_by_cached_key(|&i| {
+            let primary = match self.library_sort {
+                LibrarySort::Name => 0,
+                LibrarySort::DateAdded => number(i, |meta| meta.added),
+                LibrarySort::Size => number(i, |meta| meta.size_bytes),
+                LibrarySort::Recent => number(i, |meta| meta.modified),
+            };
+            (primary, self.library[i].title.to_lowercase())
+        });
         if self.sort_desc {
             shown.reverse();
         }
         shown
+    }
+
+    /// The categories of the Installed filter menu, built from what the library holds.
+    fn installed_filter_sections(&self) -> Vec<FilterSection> {
+        // Tags: every distinct tag, A to Z, without the ones that have their own category.
+        let mut tags: HashMap<String, String> = HashMap::new();
+        for wallpaper in &self.library {
+            for tag in wallpaper.tag_list().into_iter().filter(|tag| !is_category_tag(tag)) {
+                tags.entry(tag.to_lowercase()).or_insert(tag);
+            }
+        }
+        let mut tags: Vec<(String, String)> = tags.into_iter().collect();
+        tags.sort();
+
+        // Resolutions: Unknown first, then the biggest first.
+        let mut resolutions: HashMap<String, u64> = HashMap::new();
+        for wallpaper in &self.library {
+            let label = self.resolution_label(wallpaper);
+            let pixels = self
+                .meta
+                .get(&wallpaper.key())
+                .and_then(|meta| meta.resolution)
+                .map_or(u64::MAX, |(width, height)| u64::from(width) * u64::from(height));
+            resolutions.insert(label, pixels);
+        }
+        let mut resolutions: Vec<(String, u64)> = resolutions.into_iter().collect();
+        resolutions.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        vec![
+            FilterSection {
+                title: "TAGS",
+                group: FilterGroup::Tags,
+                options: tags.into_iter().map(|(key, label)| FilterOption { key, label, dot: None }).collect(),
+            },
+            FilterSection {
+                title: "COMPATIBILITY",
+                group: FilterGroup::Compat,
+                options: Compat::ALL
+                    .iter()
+                    .map(|status| FilterOption {
+                        key: status.label().to_lowercase(),
+                        label: status.label().to_string(),
+                        dot: Some(status.color()),
+                    })
+                    .collect(),
+            },
+            FilterSection {
+                title: "RESOLUTION",
+                group: FilterGroup::Resolution,
+                options: resolutions
+                    .into_iter()
+                    .map(|(label, _)| FilterOption { key: normalize(&label), label, dot: None })
+                    .collect(),
+            },
+            FilterSection {
+                title: "AGE RATING",
+                group: FilterGroup::Rating,
+                options: AgeRating::ALL
+                    .iter()
+                    .map(|rating| FilterOption { key: rating.key(), label: rating.label().to_string(), dot: None })
+                    .collect(),
+            },
+            FilterSection {
+                title: "TYPE",
+                group: FilterGroup::Kind,
+                options: KINDS
+                    .iter()
+                    .map(|kind| FilterOption { key: kind.to_string(), label: kind_label(kind), dot: None })
+                    .collect(),
+            },
+        ]
     }
 
     pub(crate) fn installed(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -123,27 +235,24 @@ impl Shell {
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if edit_text(&mut this.library_query, event, 60) {
                 cx.notify();
+                this.schedule_search(false, cx);
             }
         }));
 
-        let filter = pill("filter-kind", "sliders", self.filter.label(), true, self.filter != KindFilter::All)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                let all = KindFilter::ALL;
-                let next = all.iter().position(|&f| f == this.filter).map_or(0, |i| (i + 1) % all.len());
-                this.filter = all[next];
-                cx.notify();
-            }));
-        let sort = pill(
-            "sort-name",
+        let room = f32::from(window.viewport_size().height) - 170.;
+        let filter = self.filter_menu(self.installed_filter_sections(), room, cx);
+        let sort = self.sort_menu(
+            self.library_sort.label(),
             if self.sort_desc { "arrow-down" } else { "arrow-up" },
-            "Name",
-            true,
-            false,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.sort_desc = !this.sort_desc;
-            cx.notify();
-        }));
+            LibrarySort::ALL.iter().map(|sort| sort.label()).collect(),
+            LibrarySort::ALL.iter().position(|&sort| sort == self.library_sort).unwrap_or(0),
+            Some(self.sort_desc),
+            |this, i, _| {
+                this.library_sort = LibrarySort::ALL[i];
+                this.sort_desc = this.library_sort.starts_descending();
+            },
+            cx,
+        );
 
         div()
             .size_full()

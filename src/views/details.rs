@@ -1,11 +1,11 @@
-use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, hsla, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
 
 use crate::{
-    app::{DetailsMenu, Shell},
+    app::{ApplyTarget, DetailsMenu, Shell},
     system::meta::format_size,
     theme,
     types::{Compat, Scaling, WallpaperOverride},
-    ui::{artwork, fact_icon, icon, icon_button, row, switch},
+    ui::{artwork, close_button, fact_icon, icon, row, switch, tooltip},
 };
 
 /// A divider line between the blocks of the panel.
@@ -60,7 +60,6 @@ impl Shell {
         let key = wallpaper.key();
         let overrides = self.overrides.get(&key).cloned().unwrap_or_default();
         let meta = self.meta.get(&key);
-        let playing_on_target = self.active == Some(index);
         let playing_anywhere = self.screens.iter().any(|&(_, w)| w == index);
 
         let cover = div()
@@ -69,20 +68,16 @@ impl Shell {
             .flex_none()
             .rounded_xl()
             .overflow_hidden()
-            .child(artwork(wallpaper, index))
-            .child(
-                div().absolute().top_2().right_2().child(
-                    icon_button("close", "x")
-                        .size(px(28.))
-                        .rounded_full()
-                        .bg(hsla(0., 0., 0., 0.55))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.selected = None;
-                            this.menu = None;
-                            cx.notify();
-                        })),
-                ),
-            );
+            .child(artwork(wallpaper, index));
+
+        // Outside the scrolling part, so it stays put whatever the scroll position.
+        let close = close_button("close").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.selected = None;
+            this.menu = None;
+            this.popup = None;
+            this.uninstall_armed = None;
+            cx.notify();
+        }));
 
         let title = div()
             .flex()
@@ -90,42 +85,43 @@ impl Shell {
             .child(div().text_lg().font_weight(FontWeight::BOLD).child(wallpaper.title.clone()))
             .child(div().text_color(rgb(theme::MUTED)).child(format!("by {}", wallpaper.author)));
 
-        // Apply, its monitor menu, and Stop.
-        let blue = |id: &'static str| {
+        // Uninstall: the first press arms it (the icon turns red), the second one deletes the folder.
+        // Placeholder wallpapers have no folder, so they get no button.
+        let armed = self.uninstall_armed.as_deref() == Some(key.as_str());
+        let uninstall = wallpaper.dir.is_some().then(|| {
             div()
-                .id(id)
-                .h(px(32.))
+                .id("uninstall")
+                .size(px(32.))
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap_2()
                 .rounded_lg()
+                .border_1()
+                .border_color(rgb(if armed { 0x5a2630 } else { theme::LINE }))
+                .bg(rgb(if armed { 0x2a1519 } else { theme::CARD }))
                 .cursor_pointer()
-                .bg(rgb(theme::ACCENT))
-                .text_color(rgb(theme::ACCENT_FG))
-                .hover(|style| style.bg(rgb(theme::ACCENT_HOVER)))
-        };
-        let apply_menu_open = self.menu == Some(DetailsMenu::Apply);
+                .hover(|style| style.bg(rgb(theme::RAISED)))
+                .child(icon("trash", 14., if armed { theme::RED } else { theme::MUTED }))
+                .tooltip(tooltip(if armed { "Click again to delete the files" } else { "Uninstall" }))
+                .on_click(cx.listener({
+                    let key = key.clone();
+                    move |this, _: &ClickEvent, _, cx| {
+                        if this.uninstall_armed.as_deref() == Some(key.as_str()) {
+                            this.uninstall(index, cx);
+                        } else {
+                            this.uninstall_armed = Some(key.clone());
+                            cx.notify();
+                        }
+                    }
+                }))
+        });
+
+        // Apply with its monitor chevron, Stop and Uninstall.
         let apply_row = div()
             .flex()
             .gap_1()
-            .child(
-                blue("apply")
-                    .flex_1()
-                    .child(icon("monitor", 15., theme::ACCENT_FG))
-                    .child("Apply")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.apply(index);
-                        this.menu = None;
-                        cx.notify();
-                    })),
-            )
-            .child(blue("apply-menu").w(px(32.)).child(icon("chevron-down", 15., theme::ACCENT_FG)).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.menu = if this.menu == Some(DetailsMenu::Apply) { None } else { Some(DetailsMenu::Apply) };
-                    cx.notify();
-                }),
-            ))
+            .child(self.apply_button(ApplyTarget::Wallpaper(index), cx).flex_1())
             .child(
                 div()
                     .id("stop")
@@ -134,13 +130,13 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .ml_1()
                     .rounded_lg()
                     .border_1()
                     .border_color(rgb(if playing_anywhere { 0x5a2630 } else { theme::LINE }))
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(theme::RAISED)))
                     .child(icon("square", 14., if playing_anywhere { theme::RED } else { theme::MUTED }))
+                    .tooltip(tooltip("Stop"))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let screens: Vec<String> =
                             this.screens.iter().filter(|&&(_, w)| w == index).map(|(s, _)| s.clone()).collect();
@@ -149,34 +145,8 @@ impl Shell {
                         }
                         cx.notify();
                     })),
-            );
-
-        let apply_menu = apply_menu_open.then(|| {
-            let mut items: Vec<Stateful<Div>> = self
-                .displays
-                .iter()
-                .enumerate()
-                .map(|(i, display)| {
-                    option(("apply-to", i), self.target == i && playing_on_target, div().child(format!("Apply to {}", display.name)))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_target(i);
-                            this.apply(index);
-                            this.menu = None;
-                            cx.notify();
-                        }))
-                })
-                .collect();
-            if self.displays.len() > 1 {
-                items.push(option(("apply-to", usize::MAX), false, div().child("Apply to all monitors")).on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.apply_all(index);
-                        this.menu = None;
-                        cx.notify();
-                    }),
-                ));
-            }
-            div().flex().flex_col().p_1().rounded_lg().bg(rgb(theme::BG)).border_1().border_color(rgb(theme::LINE)).children(items)
-        });
+            )
+            .children(uninstall);
 
         // Type / Resolution / Size.
         let mut kind = wallpaper.kind.clone();
@@ -219,27 +189,36 @@ impl Shell {
 
         div()
             .id("details-panel")
-            .overflow_y_scroll()
+            .relative()
             .w(px(theme::DETAILS_WIDTH))
             .flex_none()
             .flex()
             .flex_col()
-            .gap_4()
-            .p_4()
             .bg(rgb(theme::CARD))
             .border_l_1()
             .border_color(rgb(theme::LINE))
-            .child(cover)
-            .child(title)
-            .child(apply_row)
-            .children(apply_menu)
-            .child(divider())
-            .child(facts)
-            .children(tags_block)
-            .child(divider())
-            .child(compat_block)
-            .child(divider())
-            .child(settings_block)
+            .child(
+                div()
+                    .id("details-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p_4()
+                    .child(cover)
+                    .child(title)
+                    .child(apply_row)
+                    .child(divider())
+                    .child(facts)
+                    .children(tags_block)
+                    .child(divider())
+                    .child(compat_block)
+                    .child(divider())
+                    .child(settings_block),
+            )
+            .child(close)
     }
 
     /// The Compatibility row: a status selector and, for automatic results, what was found.

@@ -1,8 +1,10 @@
 //! One file per screen or panel. Each adds methods to `Shell`.
 
+mod apply;
 mod audio;
 mod details;
 mod displays;
+mod filters;
 mod logs;
 mod installed;
 mod playlist_editor;

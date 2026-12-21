@@ -2,13 +2,14 @@
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::Arc,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use gpui::{
-    Context, FocusHandle, IntoElement, Render, SharedString, Window, div, linear_color_stop, linear_gradient,
-    prelude::*, rgb,
+    ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, deferred, div, linear_color_stop,
+    linear_gradient, prelude::*, rgb,
 };
 
 use crate::{
@@ -22,8 +23,8 @@ use crate::{
     },
     theme,
     types::{
-        Compat, CompatRecord, WallpaperMeta, WallpaperOverride, Command, Display, KindFilter, Page, Playlist, PlaylistDraft, Running, Settings, Wallpaper,
-        WorkshopState,
+        Command, Compat, CompatRecord, Display, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
+        Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
     },
 };
 
@@ -32,11 +33,23 @@ pub struct Shell {
     /// False when the library is made of placeholders.
     pub(crate) real: bool,
     pub(crate) page: Page,
-    pub(crate) filter: KindFilter,
+    /// Filters of the Installed screen (the Workshop keeps its own in `workshop.filters`).
+    pub(crate) filters: Filters,
     pub(crate) selected: Option<usize>,
-    /// Search text and sort direction of the Installed screen.
+    /// Search text, sort order and sort direction of the Installed screen.
     pub(crate) library_query: String,
+    /// The part of `library_query` that has been applied: it follows the typed text after a short pause.
+    pub(crate) library_applied: String,
+    /// Counts keystrokes in the search boxes, so only the last one of a burst runs the search.
+    pub(crate) search_epoch: u64,
+    /// The wallpaper whose Uninstall button was pressed once and now waits for a second press.
+    pub(crate) uninstall_armed: Option<String>,
+    pub(crate) library_sort: LibrarySort,
     pub(crate) sort_desc: bool,
+    /// The menu that floats over the page (filters, sort, or an Apply monitor list).
+    pub(crate) popup: Option<Popup>,
+    /// True while a background thread reads the size and resolution of every wallpaper.
+    pub(crate) meta_loading: bool,
     /// Whether the renderer log window is open.
     pub(crate) show_logs: bool,
     /// Which wallpaper (library position) each monitor shows, by monitor name.
@@ -80,9 +93,35 @@ pub struct Shell {
 /// A dropdown that opens inside the details panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DetailsMenu {
-    Apply,
     Compat,
     Scaling,
+}
+
+/// What an Apply button applies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ApplyTarget {
+    /// A wallpaper, by library position.
+    Wallpaper(usize),
+    /// A playlist, by position in the list.
+    Playlist(usize),
+}
+
+/// Where an Apply goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Screens {
+    /// The monitor that is the current target (what the main button does).
+    Current,
+    One(usize),
+    All,
+}
+
+/// The one menu that can float over the page at a time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Popup {
+    Filters,
+    Sort,
+    /// The monitor list behind the chevron of an Apply button.
+    Apply(ApplyTarget),
 }
 
 /// Which way to move in a rotating playlist.
@@ -112,10 +151,16 @@ impl Shell {
             library,
             real,
             page: Page::Installed,
-            filter: KindFilter::All,
+            filters: Filters::default(),
             selected: None,
             library_query: String::new(),
+            library_applied: String::new(),
+            search_epoch: 0,
+            uninstall_armed: None,
+            library_sort: LibrarySort::Name,
             sort_desc: false,
+            popup: None,
+            meta_loading: false,
             show_logs: false,
             screens: Vec::new(),
             overrides: config::load("overrides.json"),
@@ -167,6 +212,84 @@ impl Shell {
         }
     }
 
+    /// Runs a search once the person has stopped typing: each keystroke starts a timer, and
+    /// only the timer of the last keystroke does anything. `workshop` picks the box.
+    pub(crate) fn schedule_search(&mut self, workshop: bool, cx: &mut Context<Self>) {
+        self.search_epoch += 1;
+        let epoch = self.search_epoch;
+        // The Workshop search is a network request, so it waits a little longer.
+        let pause = Duration::from_millis(if workshop { 500 } else { 250 });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(pause).await;
+            let _ = this.update(cx, |shell, cx| {
+                if shell.search_epoch != epoch {
+                    return;
+                }
+                if workshop {
+                    shell.fetch_workshop(cx);
+                } else {
+                    shell.library_applied = shell.library_query.clone();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Deletes an installed wallpaper's folder, after stopping it on every monitor.
+    /// For a Workshop item that is still subscribed, Steam may download it again.
+    pub(crate) fn uninstall(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(wallpaper) = self.library.get(index) else { return };
+        let Some(dir) = wallpaper.dir.clone() else { return };
+        // Only ever delete what really is a wallpaper folder.
+        if !dir.join("project.json").is_file() {
+            self.status = "Not removed: this folder has no project.json".into();
+            return;
+        }
+        let key = wallpaper.key();
+        let title = wallpaper.title.clone();
+        let playing: Vec<String> =
+            self.screens.iter().filter(|&&(_, w)| w == index).map(|(screen, _)| screen.clone()).collect();
+        for screen in playing {
+            self.stop_screen(&screen);
+        }
+        self.uninstall_armed = None;
+        self.status = format!("Removing {title}...").into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let removed = cx
+                .background_executor()
+                .spawn(async move { std::fs::remove_dir_all(&dir).map_err(|error| error.to_string()) })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                match removed {
+                    Ok(()) => {
+                        // Library positions shift when one disappears, so follow the monitors by key.
+                        let playing: Vec<(String, String)> = shell
+                            .screens
+                            .iter()
+                            .filter_map(|(screen, i)| Some((screen.clone(), shell.library.get(*i)?.key())))
+                            .collect();
+                        shell.refresh_library();
+                        shell.screens = playing
+                            .into_iter()
+                            .filter_map(|(screen, key)| {
+                                Some((screen, shell.library.iter().position(|w| w.key() == key)?))
+                            })
+                            .collect();
+                        shell.meta.remove(&key);
+                        shell.refresh_active();
+                        shell.status = format!("Removed {title}").into();
+                    }
+                    Err(error) => shell.status = format!("Could not remove {title}: {error}").into(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn steam_api_key(&self) -> String {
         if self.settings.steam_api_key.is_empty() {
             std::env::var("STEAM_API_KEY").unwrap_or_default()
@@ -180,6 +303,7 @@ impl Shell {
         let key = self.steam_api_key();
         let sort = self.workshop.sort;
         let query = self.workshop.query.clone();
+        let filters = self.workshop.filters.clone();
         self.workshop.loaded = true;
         self.workshop.loading = true;
         self.workshop.error = None;
@@ -191,7 +315,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { workshop::search(&key, sort, &query) })
+                .spawn(async move { workshop::search(&key, sort, &query, &filters) })
                 .await;
             let _ = this.update(cx, |shell, cx| {
                 if shell.workshop.request != request {
@@ -303,6 +427,8 @@ impl Shell {
     pub(crate) fn select(&mut self, index: usize) {
         self.selected = Some(index);
         self.menu = None;
+        self.popup = None;
+        self.uninstall_armed = None;
         let wallpaper = &self.library[index];
         if let (Some(dir), false) = (wallpaper.dir.clone(), self.meta.contains_key(&wallpaper.key())) {
             let key = wallpaper.key();
@@ -463,6 +589,21 @@ impl Shell {
         self.assign(all, index);
     }
 
+    /// What an Apply button does: apply the wallpaper or start the playlist on the current
+    /// monitor, on a chosen one (which also becomes the target), or on all of them.
+    pub(crate) fn run_apply(&mut self, target: ApplyTarget, screens: Screens) {
+        self.popup = None;
+        if let Screens::One(display) = screens {
+            self.set_target(display);
+        }
+        let all = screens == Screens::All;
+        match target {
+            ApplyTarget::Wallpaper(index) if all => self.apply_all(index),
+            ApplyTarget::Wallpaper(index) => self.apply(index),
+            ApplyTarget::Playlist(index) => self.start_playlist(index, all),
+        }
+    }
+
     fn assign(&mut self, names: Vec<String>, index: usize) {
         self.running = None;
         self.history.clear();
@@ -491,7 +632,7 @@ impl Shell {
             .collect()
     }
 
-    pub(crate) fn start_playlist(&mut self, index: usize) {
+    pub(crate) fn start_playlist(&mut self, index: usize, all: bool) {
         let playlist = self.playlists[index].clone();
         let items = self.playlist_items(&playlist);
         if items.is_empty() {
@@ -499,10 +640,14 @@ impl Shell {
             return;
         }
         let first = if playlist.random { items[random_below(items.len())] } else { items[0] };
-        self.apply(first);
+        if all {
+            self.apply_all(first);
+        } else {
+            self.apply(first);
+        }
         // `apply` ends any playlist, so mark this one as running only afterwards.
         if self.active == Some(first) {
-            self.running = Some(Running { playlist: index, since: Instant::now() });
+            self.running = Some(Running { playlist: index, since: Instant::now(), all });
         }
     }
 
@@ -533,7 +678,11 @@ impl Shell {
                 None => items[position.map_or(0, |p| p + items.len() - 1) % items.len()],
             },
         };
-        self.apply(next);
+        if run.all {
+            self.apply_all(next);
+        } else {
+            self.apply(next);
+        }
         if self.active == Some(next) {
             history.drain(..history.len().saturating_sub(50));
             self.history = history;
@@ -544,6 +693,7 @@ impl Shell {
     /// Called once a second: updates the tray and moves on when the interval is over.
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.sync_tray();
+        self.load_missing_meta(cx);
         let classified = self.auto_classify();
         // The tick that ends a scan must repaint too, so check before polling.
         let scanning = self.scan.is_some();
@@ -558,6 +708,46 @@ impl Shell {
         }
         self.step_playlist(Step::Next);
         cx.notify();
+    }
+
+    /// Reads the size, resolution and dates of every wallpaper that has none yet, on a
+    /// background thread. The resolution filter and the Size / Date Added sorts need them
+    /// for the whole library, not only for the wallpaper that is selected.
+    fn load_missing_meta(&mut self, cx: &mut Context<Self>) {
+        if self.meta_loading {
+            return;
+        }
+        let missing: Vec<(String, PathBuf)> = self
+            .library
+            .iter()
+            .filter_map(|wallpaper| {
+                let key = wallpaper.key();
+                if self.meta.contains_key(&key) {
+                    return None;
+                }
+                Some((key, wallpaper.dir.clone()?))
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.meta_loading = true;
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    missing.into_iter().map(|(key, dir)| (key, meta::read(&dir))).collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                for (key, found) in read {
+                    shell.meta.entry(key).or_insert(found);
+                }
+                shell.meta_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Pushes the current state to the tray menu (only sent when it changed).
@@ -576,7 +766,7 @@ impl Shell {
     /// Runs a tray command. `ShowWindow` and `Quit` are handled by `main`.
     pub(crate) fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
-            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i),
+            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i, false),
             Command::Stop => self.stop(),
             Command::Next => self.step_playlist(Step::Next),
             Command::Previous => self.step_playlist(Step::Previous),
@@ -644,6 +834,23 @@ impl Render for Shell {
             .map(|index| self.details(index, cx));
         let status_bar = self.settings.show_status_bar.then(|| self.status_bar(cx));
         let logs = self.show_logs.then(|| self.logs_modal(cx));
+        // While a menu is open, a see-through layer under it catches the click that closes it.
+        let backdrop = self.popup.is_some().then(|| {
+            deferred(
+                div()
+                    .id("popup-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .occlude()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.popup = None;
+                        cx.notify();
+                    })),
+            )
+            .with_priority(1)
+        });
 
         div()
             .size_full()
@@ -668,5 +875,6 @@ impl Render for Shell {
             )
             .children(status_bar)
             .children(logs)
+            .children(backdrop)
     }
 }

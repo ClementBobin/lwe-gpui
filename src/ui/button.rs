@@ -1,4 +1,4 @@
-use gpui::{Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use gpui::{Div, ElementId, SharedString, Stateful, div, hsla, prelude::*, px, rgb};
 
 use crate::{theme, ui::icon};
 
@@ -77,11 +77,17 @@ pub fn icon_button(id: impl Into<ElementId>, icon_name: &'static str) -> Statefu
         .child(icon(icon_name, 16., theme::MUTED))
 }
 
+/// The round "x" that sits over the top right corner of a side panel. It is absolutely
+/// positioned, so put it in the panel itself and not in the part that scrolls.
+pub fn close_button(id: impl Into<ElementId>) -> Stateful<Div> {
+    icon_button(id, "x").absolute().top_6().right_6().size(px(28.)).rounded_full().bg(hsla(0., 0., 0., 0.55))
+}
+
 /// A small rounded chip with a leading icon, a label and (optionally) a trailing chevron.
 pub fn pill(
     id: impl Into<ElementId>,
     icon_name: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     chevron: bool,
     on: bool,
 ) -> Stateful<Div> {
@@ -94,6 +100,6 @@ pub fn pill(
         .text_color(rgb(color))
         .hover(|style| style.bg(rgb(theme::RAISED)))
         .child(icon(icon_name, 14., color))
-        .child(label)
+        .child(label.into())
         .children(chevron.then(|| icon("chevron-down", 13., theme::MUTED)))
 }

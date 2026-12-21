@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::types::Filters;
+
 /// One wallpaper of the Steam Workshop.
 #[derive(Clone)]
 pub struct WorkshopItem {
@@ -17,18 +19,28 @@ pub struct WorkshopItem {
 pub enum WorkshopSort {
     #[default]
     Trending,
-    Newest,
     Popular,
+    Subscribed,
+    Newest,
+    Updated,
 }
 
 impl WorkshopSort {
-    pub const ALL: [WorkshopSort; 3] = [WorkshopSort::Trending, WorkshopSort::Newest, WorkshopSort::Popular];
+    pub const ALL: [WorkshopSort; 5] = [
+        WorkshopSort::Trending,
+        WorkshopSort::Popular,
+        WorkshopSort::Subscribed,
+        WorkshopSort::Newest,
+        WorkshopSort::Updated,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             WorkshopSort::Trending => "Trending",
+            WorkshopSort::Popular => "Most Popular",
+            WorkshopSort::Subscribed => "Most Subscribed",
             WorkshopSort::Newest => "Newest",
-            WorkshopSort::Popular => "Most popular",
+            WorkshopSort::Updated => "Recently Updated",
         }
     }
 
@@ -38,6 +50,8 @@ impl WorkshopSort {
             WorkshopSort::Popular => 0,
             WorkshopSort::Newest => 1,
             WorkshopSort::Trending => 3,
+            WorkshopSort::Subscribed => 9,
+            WorkshopSort::Updated => 21,
         }
     }
 }
@@ -46,6 +60,7 @@ impl WorkshopSort {
 pub struct WorkshopState {
     pub items: Vec<WorkshopItem>,
     pub sort: WorkshopSort,
+    pub filters: Filters,
     pub query: String,
     /// True once a first search was started.
     pub loaded: bool,

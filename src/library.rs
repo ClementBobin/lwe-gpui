@@ -2,7 +2,10 @@
 
 use std::{fs, path::PathBuf};
 
-use crate::{config, types::Wallpaper};
+use crate::{
+    config,
+    types::{AgeRating, Wallpaper},
+};
 
 /// Where Workshop items of Wallpaper Engine (app 431960) live, inside a Steam folder.
 pub const WORKSHOP: &str = "steamapps/workshop/content/431960";
@@ -27,10 +30,15 @@ fn read(dir: PathBuf) -> Option<Wallpaper> {
         .filter(|name| !name.is_empty())
         .map(|name| dir.join(name))
         .filter(|path| path.is_file());
+    // `contentrating` in project.json, or the same word among the tags.
+    let rating = AgeRating::from_steam(&text("contentrating"))
+        .or_else(|| tags.split(',').find_map(AgeRating::from_steam))
+        .unwrap_or(AgeRating::G);
     Some(Wallpaper {
         title: text("title"),
         kind: text("type").to_lowercase(),
         tags,
+        rating,
         author,
         preview,
         dir: Some(dir),
@@ -63,6 +71,7 @@ pub fn load() -> (Vec<Wallpaper>, bool) {
             title: format!("Placeholder {n:03}"),
             kind: kinds[n % 3].into(),
             tags: "Demo".into(),
+            rating: [AgeRating::G, AgeRating::G, AgeRating::Pg13, AgeRating::R][n % 4],
             author: "Workshop".into(),
             dir: None,
             preview: None,

@@ -42,4 +42,6 @@ pub struct Running {
     pub playlist: usize,
     /// When the current wallpaper was applied.
     pub since: Instant,
+    /// Started on every monitor, so each step goes to every monitor too.
+    pub all: bool,
 }

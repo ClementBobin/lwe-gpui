@@ -4,6 +4,7 @@ use std::{
     fs,
     path::Path,
     process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::types::WallpaperMeta;
@@ -46,8 +47,21 @@ fn resolution(dir: &Path) -> Option<(u32, u32)> {
     imagesize::size(image).ok().map(|size| (size.width as u32, size.height as u32))
 }
 
+fn unix(time: std::io::Result<SystemTime>) -> Option<u64> {
+    time.ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
+}
+
 pub fn read(dir: &Path) -> WallpaperMeta {
-    WallpaperMeta { size_bytes: folder_size(dir), resolution: resolution(dir) }
+    let folder = fs::metadata(dir).ok();
+    let project = fs::metadata(dir.join("project.json")).ok();
+    let modified = project
+        .as_ref()
+        .and_then(|m| unix(m.modified()))
+        .or_else(|| folder.as_ref().and_then(|m| unix(m.modified())))
+        .unwrap_or(0);
+    // Not every filesystem records when a file was created.
+    let added = folder.as_ref().and_then(|m| unix(m.created())).unwrap_or(modified);
+    WallpaperMeta { size_bytes: folder_size(dir), resolution: resolution(dir), added, modified }
 }
 
 /// "16.5 MB", "820 KB"...

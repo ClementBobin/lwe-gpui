@@ -17,7 +17,10 @@ pub use command::Command;
 pub use compat::{Compat, CompatRecord, classify as classify_compat};
 pub use overrides::WallpaperOverride;
 pub use display::Display;
-pub use filter::KindFilter;
+pub use filter::{
+    AgeRating, FilterGroup, Filters, KINDS, LibrarySort, WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, is_category_tag, kind_label,
+    normalize,
+};
 pub use page::Page;
 pub use playlist::{Playlist, PlaylistDraft, Running};
 pub use settings::{Scaling, Settings};
