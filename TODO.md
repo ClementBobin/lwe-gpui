@@ -20,3 +20,6 @@
 - [] recent wallpaper
 - [] mute
 - [] pause
+
+# Compatibility
+- [] add nested option to set nb of worker and cache results to only test newer one with possiblity to override
