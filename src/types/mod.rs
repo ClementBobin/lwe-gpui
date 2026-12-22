@@ -3,6 +3,7 @@
 mod audio;
 mod command;
 mod compat;
+mod conditions;
 mod overrides;
 mod display;
 mod filter;

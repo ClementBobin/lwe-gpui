@@ -1,4 +1,7 @@
-use gpui::{ClickEvent, Context, Div, ElementId, FontWeight, Stateful, div, prelude::*, px, rgb};
+use gpui::{
+    ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, PathPromptOptions, Stateful, Window, div, prelude::*,
+    px, rgb,
+};
 
 use crate::{
     config,
@@ -8,9 +11,9 @@ use crate::{
     theme,
     types::{
         Compat, Scaling, WallpaperOverride,
-        properties::{Kind, Property, bool_text, number_text},
+        properties::{Kind, Property, bool_text, color_hex, color_text, number_text, parse_color},
     },
-    ui::{artwork, close_button, fact_icon, icon, row, row_with, stepper, switch, tag_chips, tooltip},
+    ui::{artwork, close_button, fact_icon, icon, row, row_with, edit_text, stepper, switch, tag_chips, text_field, tooltip},
 };
 
 /// A divider line between the blocks of the panel.
@@ -60,7 +63,7 @@ fn dot(color: u32) -> Div {
 
 impl Shell {
     /// The side panel for the selected wallpaper.
-    pub(crate) fn details(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn details(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let wallpaper = &self.library[index];
         let key = wallpaper.key();
         let overrides = self.overrides.get(&key).cloned().unwrap_or_default();
@@ -204,7 +207,7 @@ impl Shell {
 
         let compat_block = self.compat_block(&key, cx);
         let settings_block = self.wallpaper_settings(index, &key, &overrides, cx);
-        let properties_block = self.properties_block(&key, &overrides, cx);
+        let properties_block = self.properties_block(&key, &overrides, window, cx);
 
         // Only Steam's own copies are subscriptions (not local folders or steamcmd downloads).
         let subscribed = steam::is_item_id(&key)
@@ -315,9 +318,15 @@ impl Shell {
 
     /// The collapsible "Properties" block: what the wallpaper's author made adjustable. Each
     /// change is stored in this wallpaper's overrides and passed with `--set-property`.
-    fn properties_block(&self, key: &str, current: &WallpaperOverride, cx: &mut Context<Self>) -> Option<Div> {
+    fn properties_block(
+        &self,
+        key: &str,
+        current: &WallpaperOverride,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let found = self.properties.get(key)?;
-        if found.items.is_empty() && found.unsupported == 0 {
+        if found.items.is_empty() {
             return None;
         }
         let header = div()
@@ -346,7 +355,16 @@ impl Shell {
 
         let mut body = div().flex().flex_col().gap_3();
         for (i, property) in found.items.iter().enumerate() {
+            if !found.visible(property, &current.properties) {
+                continue;
+            }
+            if let Some(heading) = &property.heading {
+                body = body.child(div().text_xs().font_weight(FontWeight::BOLD).child(heading.clone()));
+            }
             body = body.child(self.property_row(i, property, key, current, cx));
+            if self.menu == Some(DetailsMenu::Property(i)) {
+                body = body.children(self.property_editor(property, key, current, window, cx));
+            }
             if let (Kind::Combo { options, .. }, true) = (&property.kind, self.menu == Some(DetailsMenu::Property(i))) {
                 let chosen = current.properties.get(&property.key).cloned().unwrap_or_else(|| property.default_text());
                 body = body.child(
@@ -367,12 +385,6 @@ impl Shell {
                 );
             }
         }
-        let note = (found.unsupported > 0).then(|| {
-            div().text_xs().text_color(rgb(theme::muted())).child(format!(
-                "{} more (colors, text, textures) cannot be edited here yet.",
-                found.unsupported
-            ))
-        });
         let reset = (!current.properties.is_empty()).then(|| {
             let key = key.to_string();
             div()
@@ -394,7 +406,7 @@ impl Shell {
                     cx.notify();
                 }))
         });
-        Some(div().flex().flex_col().gap_3().child(header).child(body).children(note).children(reset))
+        Some(div().flex().flex_col().gap_3().child(header).child(body).children(reset))
     }
 
     /// One property with the control that suits its kind.
@@ -451,6 +463,33 @@ impl Shell {
                         .child(div().w(px(44.)).flex_none().text_right().child(number_text(value))),
                 )
             }
+            Kind::Color { .. } => {
+                let value = stored.unwrap_or(default);
+                let shown = parse_color(&value).map_or(0, |(channels, _)| color_hex(channels));
+                let open = self.menu == Some(DetailsMenu::Property(i));
+                let swatch = div().w(px(36.)).h(px(16.)).rounded_sm().bg(rgb(shown));
+                row_with(
+                    label,
+                    select(("property-color", i), open, swatch).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_property_editor(i, value.clone());
+                        cx.notify();
+                    })),
+                )
+            }
+            Kind::Text { .. } | Kind::Path { .. } => {
+                let value = stored.unwrap_or(default);
+                let text = if value.is_empty() { "Not set".to_string() } else { value.clone() };
+                let open = self.menu == Some(DetailsMenu::Property(i));
+                row_with(
+                    label,
+                    select(("property-text", i), open, div().max_w(px(120.)).truncate().child(text)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.toggle_property_editor(i, value.clone());
+                            cx.notify();
+                        },
+                    )),
+                )
+            }
             Kind::Combo { options, .. } => {
                 let chosen = stored.unwrap_or(default);
                 let text = options.iter().find(|(_, value)| *value == chosen).map_or(chosen.clone(), |(label, _)| label.clone());
@@ -466,6 +505,177 @@ impl Shell {
                 )
             }
         }
+    }
+
+    /// Opens or closes the editor under a property, starting from its current value.
+    fn toggle_property_editor(&mut self, i: usize, value: String) {
+        let open = self.menu == Some(DetailsMenu::Property(i));
+        self.menu = (!open).then_some(DetailsMenu::Property(i));
+        // Colors are typed as hex.
+        self.property_draft = match parse_color(&value) {
+            Some((channels, _)) if value.contains(' ') => format!("#{:06x}", color_hex(channels)),
+            _ => value,
+        };
+    }
+
+    /// Stores a value and restarts the renderer so it shows.
+    fn apply_property(&mut self, key: &str, name: &str, value: String, default: &str, cx: &mut Context<Self>) {
+        self.set_property(key, name, value, default);
+        self.commit_playback();
+        cx.notify();
+    }
+
+    /// What opens under a combo, color, text or path property.
+    fn property_editor(
+        &self,
+        property: &Property,
+        key: &str,
+        current: &WallpaperOverride,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let value = current.properties.get(&property.key).cloned().unwrap_or_else(|| property.default_text());
+        let panel = div().flex().flex_col().gap_2().p_2().rounded_lg().bg(rgb(theme::bg())).border_1().border_color(rgb(theme::line()));
+        let target = || (key.to_string(), property.key.clone(), property.default_text());
+        match &property.kind {
+            Kind::Bool { .. } | Kind::Slider { .. } => None,
+            Kind::Combo { options, .. } => Some(panel.gap_0().children(options.iter().enumerate().map(|(j, (label, choice))| {
+                let (wallpaper, name, default) = target();
+                let choice_value = choice.clone();
+                option(("property-option", j), *choice == value, div().child(label.clone())).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.menu = None;
+                        this.apply_property(&wallpaper, &name, choice_value.clone(), &default, cx);
+                    },
+                ))
+            }))),
+            Kind::Color { default, alpha } => {
+                let alpha = *alpha;
+                let rgb_now = parse_color(&value).map_or(*default, |(channels, _)| channels);
+                const PRESETS: [u32; 8] = [0xffffff, 0x000000, 0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x3b82f6, 0xa855f7];
+                let presets = div().flex().justify_between().children(PRESETS.iter().enumerate().map(|(j, &hex)| {
+                    let (wallpaper, name, default) = target();
+                    let channels = [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xff) / 255.);
+                    div()
+                        .id(("property-preset", j))
+                        .size(px(20.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(theme::line()))
+                        .bg(rgb(hex))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.property_draft = format!("#{hex:06x}");
+                            this.apply_property(&wallpaper, &name, color_text(channels, alpha), &default, cx);
+                        }))
+                }));
+                let channels = [("property-red", "R"), ("property-green", "G"), ("property-blue", "B")]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(channel, (id, label))| {
+                        let (wallpaper, name, default) = target();
+                        let (on_set, on_commit) = (cx.entity(), cx.entity());
+                        // 51 stops of 5 on the 0-255 scale.
+                        let control = stepper(
+                            id,
+                            0,
+                            rgb_now[channel] as f32,
+                            180.,
+                            51,
+                            move |stop, _, app| {
+                                let mut next = rgb_now;
+                                next[channel] = stop as f64 / 51.;
+                                on_set.update(app, |this, cx| {
+                                    this.property_draft = format!("#{:06x}", color_hex(next));
+                                    this.set_property(&wallpaper, &name, color_text(next, alpha), &default);
+                                    cx.notify();
+                                });
+                            },
+                            move |_, app| {
+                                on_commit.update(app, |this, cx| {
+                                    this.commit_playback();
+                                    cx.notify();
+                                });
+                            },
+                        );
+                        row_with(div().child(label), control)
+                    })
+                    .collect::<Vec<_>>();
+                let hex = self.property_input(property, key, "#rrggbb", window, cx);
+                Some(panel.child(presets).children(channels).child(hex))
+            }
+            Kind::Text { .. } => Some(panel.child(self.property_input(property, key, "Type, then press Enter", window, cx))),
+            Kind::Path { directory, .. } => {
+                let directory = *directory;
+                let (wallpaper, name, default) = target();
+                let browse = select("property-browse", false, div().child("Browse...")).on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        let chosen = cx.prompt_for_paths(PathPromptOptions {
+                            files: !directory,
+                            directories: directory,
+                            multiple: false,
+                            prompt: None,
+                        });
+                        let (wallpaper, name, default) = (wallpaper.clone(), name.clone(), default.clone());
+                        cx.spawn(async move |this, cx| {
+                            if let Ok(Ok(Some(paths))) = chosen.await
+                                && let Some(path) = paths.first()
+                            {
+                                let path = path.to_string_lossy().into_owned();
+                                let _ = this.update(cx, |this, cx| {
+                                    this.property_draft = path.clone();
+                                    this.apply_property(&wallpaper, &name, path, &default, cx);
+                                });
+                            }
+                        })
+                        .detach();
+                    },
+                ));
+                let input = self.property_input(property, key, "Path, then press Enter", window, cx);
+                Some(panel.child(input).child(browse))
+            }
+        }
+    }
+
+    /// The typed box of a color, text or path property. Enter applies it, Ctrl+V pastes.
+    fn property_input(
+        &self,
+        property: &Property,
+        key: &str,
+        placeholder: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (wallpaper, name, default) = (key.to_string(), property.key.clone(), property.default_text());
+        let color = match property.kind {
+            Kind::Color { alpha, .. } => Some(alpha),
+            _ => None,
+        };
+        let width = theme::DETAILS_WIDTH - 56.;
+        text_field("property-input", &self.property_focus, &self.property_draft, placeholder, width, window)
+            .overflow_hidden()
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let stroke = &event.keystroke;
+                if stroke.key == "enter" {
+                    let typed = this.property_draft.clone();
+                    let value = match color {
+                        // Anything that is not a color is left in the box to be fixed.
+                        Some(alpha) => match parse_color(&typed) {
+                            Some((channels, own)) => color_text(channels, own.or(alpha)),
+                            None => return,
+                        },
+                        None => typed,
+                    };
+                    this.apply_property(&wallpaper, &name, value, &default, cx);
+                } else if stroke.key == "v" && (stroke.modifiers.control || stroke.modifiers.platform) {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        this.property_draft.extend(text.chars().filter(|c| !c.is_control()));
+                        cx.notify();
+                    }
+                } else if edit_text(&mut this.property_draft, event, 4096) {
+                    cx.notify();
+                }
+            }))
     }
 
     /// The collapsible "Settings" block: this wallpaper's overrides of the global settings.

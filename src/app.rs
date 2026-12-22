@@ -138,6 +138,9 @@ pub struct Shell {
     /// Settings page: the assets folder being typed, and its box.
     pub(crate) assets_draft: String,
     pub(crate) assets_focus: FocusHandle,
+    /// The text or path property being typed, and its box.
+    pub(crate) property_focus: FocusHandle,
+    pub(crate) property_draft: String,
     /// Set once the window has been asked to tell us when the desktop theme changes.
     pub(crate) appearance_watched: bool,
     /// Displays page: the monitor whose details are open.
@@ -161,7 +164,7 @@ pub struct SteamJob {
 pub enum DetailsMenu {
     Compat,
     Scaling,
-    /// The list of the combo property at this position.
+    /// The list or editor of the property at this position.
     Property(usize),
 }
 
@@ -297,6 +300,8 @@ impl Shell {
             workshop_scroll: ScrollHandle::new(),
             name_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
+            property_focus: cx.focus_handle(),
+            property_draft: String::new(),
             window_size_draft: Settings::load().window_size,
             window_size_focus: cx.focus_handle(),
             assets_draft: Settings::load().assets_dir,
@@ -1536,7 +1541,7 @@ impl Render for Shell {
         let details = self
             .selected
             .filter(|_| self.page == Page::Installed)
-            .map(|index| self.details(index, cx));
+            .map(|index| self.details(index, window, cx));
         let status_bar = self.settings.show_status_bar.then(|| self.status_bar(cx));
         let logs = self.show_logs.then(|| self.logs_modal(cx));
         // While a menu is open, a see-through layer under it catches the click that closes it.
