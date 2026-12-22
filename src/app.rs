@@ -11,7 +11,7 @@ use std::{
 use gpui::{
     ScrollHandle,
     ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, WindowAppearance, deferred, div, linear_color_stop,
-    linear_gradient, prelude::*, rgb,
+    linear_gradient, point, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -21,15 +21,16 @@ use crate::{
         autostart, displays, led::Leds, meta,
         scan::{Scan, ScanItem},
         tray::{Tray, TrayState},
-        workshop,
+        workshop::{self, Query as WorkshopQuery},
     },
     theme,
     types::{
         hidden,
         properties::{self, Properties},
         startup::{LastApplied, Pick, StartupMode, parse_pick},
-        needs_test, Command, Compat, CompatRecord, Display, DisplayGroup, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
-        ThemeMode, Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
+        needs_test, Command, Compat, CompatRecord, DISCOVER_LIMIT, DISCOVER_SECTIONS, Display, DisplayGroup, Filters,
+        LibrarySort, PAGE_SIZE, Page, Playlist, PlaylistDraft, Running, SectionState, Settings, TREND_DAYS, ThemeMode,
+        Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopMode, WorkshopSort, WorkshopState, find_section,
     },
 };
 
@@ -114,6 +115,8 @@ pub struct Shell {
     /// `None` when the desktop has no system tray.
     pub(crate) tray: Option<Tray>,
     pub(crate) workshop: WorkshopState,
+    /// Scroll position of the Workshop page (the previews in view are what get drawn).
+    pub(crate) workshop_scroll: ScrollHandle,
     /// Focus of the playlist name field and of the Workshop search field.
     pub(crate) name_focus: FocusHandle,
     pub(crate) search_focus: FocusHandle,
@@ -270,6 +273,7 @@ impl Shell {
             group_draft: Vec::new(),
             tray,
             workshop: WorkshopState::default(),
+            workshop_scroll: ScrollHandle::new(),
             name_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
             window_size_draft: Settings::load().window_size,
@@ -445,23 +449,120 @@ impl Shell {
     }
 
     /// Searches the Workshop in the background and shows the result when it arrives.
+    /// Something that changes what is listed (a filter, the sort, the search, Refresh): forget what
+    /// was loaded and load the current view again from its first page.
     pub(crate) fn fetch_workshop(&mut self, cx: &mut Context<Self>) {
-        let key = self.steam_api_key();
-        let sort = self.workshop.sort;
-        let query = self.workshop.query.clone();
-        let filters = self.workshop.filters.clone();
-        self.workshop.loaded = true;
-        self.workshop.loading = true;
-        self.workshop.error = None;
+        self.workshop.sections.clear();
+        self.workshop.discover_request += 1;
+        self.workshop.page = 1;
         self.workshop.selected = None;
-        self.workshop.request += 1;
-        let request = self.workshop.request;
+        self.reload_workshop(cx);
+    }
+
+    /// Loads the view that is showing: the Discover sections or the Browse grid.
+    fn reload_workshop(&mut self, cx: &mut Context<Self>) {
+        self.workshop.loaded = true;
+        // Searching is done in the grid.
+        if !self.workshop.query.trim().is_empty() && self.workshop.mode == WorkshopMode::Discover {
+            self.workshop.mode = WorkshopMode::Browse;
+            self.workshop.open_section = None;
+        }
+        self.workshop_scroll.set_offset(point(px(0.), px(0.)));
+        match self.workshop.mode {
+            WorkshopMode::Browse => self.load_browse(cx),
+            WorkshopMode::Discover => self.load_discover(cx),
+        }
+    }
+
+    /// The Discover button and the Browse button.
+    pub(crate) fn set_workshop_mode(&mut self, mode: WorkshopMode, cx: &mut Context<Self>) {
+        self.workshop.mode = mode;
+        self.workshop.open_section = None;
+        self.workshop.selected = None;
+        if mode == WorkshopMode::Discover {
+            self.workshop.query.clear();
+        }
+        let missing = match mode {
+            WorkshopMode::Discover => self.workshop.sections.is_empty(),
+            WorkshopMode::Browse => self.workshop.items.is_empty(),
+        };
+        if missing {
+            self.reload_workshop(cx);
+        } else {
+            self.workshop_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }
+    }
+
+    /// "See more": a whole section as a paginated grid.
+    pub(crate) fn open_workshop_section(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.workshop.mode = WorkshopMode::Browse;
+        self.workshop.open_section = Some(id);
+        self.workshop.query.clear();
+        self.workshop.items.clear();
+        self.workshop.page = 1;
+        self.workshop.selected = None;
+        self.reload_workshop(cx);
+    }
+
+    /// The arrow in front of a section's title: back to Discover.
+    pub(crate) fn close_workshop_section(&mut self, cx: &mut Context<Self>) {
+        self.workshop.open_section = None;
+        self.workshop.items.clear();
+        self.workshop.mode = WorkshopMode::Discover;
+        self.workshop.selected = None;
+        if self.workshop.sections.is_empty() {
+            self.reload_workshop(cx);
+        } else {
+            self.workshop_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn goto_workshop_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.workshop.page = page.clamp(1, self.workshop.total_pages());
+        self.workshop.selected = None;
+        self.workshop_scroll.set_offset(point(px(0.), px(0.)));
+        self.load_browse(cx);
+    }
+
+    /// Stars or unstars a Discover section. Starred ones come first.
+    pub(crate) fn toggle_workshop_favorite(&mut self, id: &str) {
+        let favorites = &mut self.settings.workshop_favorites;
+        if let Some(position) = favorites.iter().position(|known| known == id) {
+            favorites.remove(position);
+        } else {
+            favorites.push(id.to_string());
+        }
+        self.save_settings();
+    }
+
+    fn load_browse(&mut self, cx: &mut Context<Self>) {
+        let key = self.steam_api_key();
+        let state = &mut self.workshop;
+        let section = state.open_section.and_then(find_section);
+        let query = WorkshopQuery {
+            query_type: section.map_or(state.sort.query_type(), |section| section.query_type),
+            text: state.query.clone(),
+            tags: section.map_or_else(Vec::new, |section| section.tags.iter().map(|tag| tag.to_string()).collect()),
+            trend_days: section.map_or_else(
+                || (state.sort == WorkshopSort::Trending).then_some(TREND_DAYS),
+                |section| section.trend_days,
+            ),
+            page: state.page,
+            per_page: PAGE_SIZE,
+        };
+        let filters = state.filters.clone();
+        state.loading = true;
+        state.error = None;
+        state.request += 1;
+        let request = state.request;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { workshop::search(&key, sort, &query, &filters) })
+                .spawn(async move { workshop::search(&key, &query, &filters) })
                 .await;
             let _ = this.update(cx, |shell, cx| {
                 if shell.workshop.request != request {
@@ -469,7 +570,10 @@ impl Shell {
                 }
                 shell.workshop.loading = false;
                 match result {
-                    Ok(items) => shell.workshop.items = items,
+                    Ok(found) => {
+                        shell.workshop.items = found.items;
+                        shell.workshop.total = found.total;
+                    }
                     Err(error) => {
                         shell.workshop.items.clear();
                         shell.workshop.error = Some(error);
@@ -477,6 +581,71 @@ impl Shell {
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// Loads every Discover section. The starred ones go out together, the others one after the
+    /// other behind them, so the page fills in from the top without a burst of requests.
+    fn load_discover(&mut self, cx: &mut Context<Self>) {
+        let key = self.steam_api_key();
+        self.workshop.error = None;
+        if key.is_empty() {
+            self.workshop.error = Some(workshop::NO_KEY.to_string());
+            return;
+        }
+        self.workshop.discover_request += 1;
+        let request = self.workshop.discover_request;
+        let (starred, others): (Vec<&'static str>, Vec<&'static str>) = DISCOVER_SECTIONS
+            .iter()
+            .map(|section| section.id)
+            .partition(|id| self.settings.workshop_favorites.iter().any(|favorite| favorite == id));
+        for id in starred.iter().chain(others.iter()) {
+            self.workshop.sections.insert(id, SectionState { loading: true, ..SectionState::default() });
+        }
+        for id in starred {
+            self.spawn_sections(vec![id], key.clone(), request, cx);
+        }
+        self.spawn_sections(others, key, request, cx);
+        cx.notify();
+    }
+
+    /// Loads these sections one after the other and stores each as soon as it arrives.
+    fn spawn_sections(&self, ids: Vec<&'static str>, key: String, request: u64, cx: &mut Context<Self>) {
+        let filters = self.workshop.filters.clone();
+        cx.spawn(async move |this, cx| {
+            for id in ids {
+                let Some(section) = find_section(id) else { continue };
+                let query = WorkshopQuery {
+                    query_type: section.query_type,
+                    text: String::new(),
+                    tags: section.tags.iter().map(|tag| tag.to_string()).collect(),
+                    trend_days: section.trend_days,
+                    page: 1,
+                    per_page: DISCOVER_LIMIT,
+                };
+                let (key, filters) = (key.clone(), filters.clone());
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { workshop::search(&key, &query, &filters) })
+                    .await;
+                let current = this.update(cx, |shell, cx| {
+                    if shell.workshop.discover_request != request {
+                        return false;
+                    }
+                    let state = match result {
+                        Ok(found) => SectionState { items: found.items, loading: false, error: None },
+                        Err(error) => SectionState { items: Vec::new(), loading: false, error: Some(error) },
+                    };
+                    shell.workshop.sections.insert(id, state);
+                    cx.notify();
+                    true
+                });
+                // A newer load replaced this one: stop asking for the rest.
+                if !matches!(current, Ok(true)) {
+                    break;
+                }
+            }
         })
         .detach();
     }
