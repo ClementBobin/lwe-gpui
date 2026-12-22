@@ -237,8 +237,8 @@ impl Shell {
             StartupMode::Last => "Starts with what you applied last, on the same monitors.".to_string(),
             StartupMode::Random => "Starts with a random installed wallpaper on every monitor.".to_string(),
             StartupMode::Chosen => match self.startup_choice_name() {
-                Some(name) => format!("Starts with {name} on every monitor. Change it from the Apply menu of another one."),
-                None => "Nothing chosen yet: open the Apply menu (the arrow) of a wallpaper or playlist and pick \"Start with this at launch\".".to_string(),
+                Some(name) => format!("Starts with {name} on every monitor. Change it from Displays → Apply to displays."),
+                None => "Nothing chosen yet: open Displays, pick a wallpaper or playlist in \"Apply to displays\" and press \"Start with this at launch\".".to_string(),
             },
         };
         let mut rows = vec![
