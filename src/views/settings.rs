@@ -209,7 +209,7 @@ impl Shell {
             }))
     }
 
-    fn general_card(&self, cx: &mut Context<Self>) -> Div {
+    fn general_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
         let tray_works = s.tray_enabled && self.tray.is_some();
         // The tray is created when the app starts, so a change of the switch waits for a restart.
@@ -266,6 +266,7 @@ impl Shell {
                 !s.tray_enabled,
             ));
         }
+        rows.push(self.assets_row(window, cx));
         rows.push(Self::disabled(
             self.toggle("Minimize on close", s.run_in_background, |s| &mut s.run_in_background, cx),
             !tray_works,
@@ -420,6 +421,67 @@ impl Shell {
         settings_card("shield-check", "Compatibility", "Test wallpapers for Linux compatibility", rows)
     }
 
+    /// "Assets folder": where Wallpaper Engine's `assets` are, when the renderer cannot find them.
+    fn assets_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let field = text_field("assets-dir", &self.assets_focus, &self.assets_draft, "Automatic", 220., window)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter" {
+                    this.commit_assets();
+                } else {
+                    edit_text(&mut this.assets_draft, event, 200);
+                }
+                cx.notify();
+            }));
+        let save = div()
+            .id("assets-dir-save")
+            .size(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::raised())))
+            .child(icon("check", 15., theme::muted()))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.commit_assets();
+                cx.notify();
+            }));
+        let note = if self.settings.assets_dir.trim().is_empty() {
+            "Leave empty: the renderer finds the assets of the Steam install by itself. Only fill this in when it reports \
+             \"Cannot find a valid assets folder\"."
+                .to_string()
+        } else {
+            format!("Passed to the renderer as --assets-dir {}", self.settings.assets_arg().unwrap_or_default())
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(row_with(
+                div().child("Assets folder"),
+                div().flex().items_center().gap_2().child(field).child(save),
+            ))
+            .child(div().text_xs().text_color(rgb(theme::muted())).child(note))
+    }
+
+    /// Saves the typed assets folder when it is empty or an existing folder.
+    fn commit_assets(&mut self) {
+        let draft = self.assets_draft.trim().to_string();
+        let mut candidate = self.settings.clone();
+        candidate.assets_dir = draft.clone();
+        let exists = candidate.assets_arg().is_none_or(|dir| std::path::Path::new(&dir).is_dir());
+        if exists {
+            self.assets_draft = draft;
+            self.settings = candidate;
+            self.save_settings();
+            self.sync_renderers();
+        } else {
+            self.status = "That folder does not exist".into();
+        }
+    }
+
     /// Saves the typed window size when it is empty or looks like 1920x1080.
     fn commit_window_size(&mut self) {
         let draft = self.window_size_draft.trim().to_lowercase();
@@ -559,11 +621,11 @@ impl Shell {
                 .flex()
                 .items_start()
                 .gap_4()
-                .child(column().child(self.general_card(cx)).child(self.compatibility_card(window, cx)).child(self.audio_card(cx)))
+                .child(column().child(self.general_card(window, cx)).child(self.compatibility_card(window, cx)).child(self.audio_card(cx)))
                 .child(column().child(self.display_card(cx)).child(self.led_card(cx)).child(self.appearance_card(cx)))
         } else {
             column()
-                .child(self.general_card(cx))
+                .child(self.general_card(window, cx))
                 .child(self.compatibility_card(window, cx))
                 .child(self.audio_card(cx))
                 .child(self.display_card(cx))

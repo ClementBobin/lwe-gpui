@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -25,6 +25,7 @@ use crate::{
     },
     theme,
     types::{
+        hidden,
         properties::{self, Properties},
         startup::{LastApplied, Pick, StartupMode, parse_pick},
         Command, Compat, CompatRecord, Display, DisplayGroup, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
@@ -90,6 +91,13 @@ pub struct Shell {
     pub(crate) running: Option<Running>,
     /// Wallpapers played before the current one in this playlist run, for Previous.
     pub(crate) history: Vec<usize>,
+    /// Keys of the hidden wallpapers (`hidden.json`).
+    pub(crate) hidden: BTreeSet<String>,
+    /// Installed page: showing the hidden wallpapers instead of the others.
+    pub(crate) view_hidden: bool,
+    /// Installed page: clicking a card ticks it, for hiding or showing many at once.
+    pub(crate) multi_select: bool,
+    pub(crate) checked: BTreeSet<String>,
     /// Keys of the last applied wallpapers, newest first (`recent.json`).
     pub(crate) recent: Vec<String>,
     /// Applied last by the user (`last.json`), for "start with the last one".
@@ -113,6 +121,9 @@ pub struct Shell {
     /// which of the collapsible rows are open.
     pub(crate) window_size_draft: String,
     pub(crate) window_size_focus: FocusHandle,
+    /// Settings page: the assets folder being typed, and its box.
+    pub(crate) assets_draft: String,
+    pub(crate) assets_focus: FocusHandle,
     /// Set once the window has been asked to tell us when the desktop theme changes.
     pub(crate) appearance_watched: bool,
     /// Displays page: the monitor whose details are open.
@@ -245,6 +256,10 @@ impl Shell {
             draft: None,
             running: None,
             history: Vec::new(),
+            hidden: config::load("hidden.json"),
+            view_hidden: false,
+            multi_select: false,
+            checked: BTreeSet::new(),
             recent: config::load("recent.json"),
             last: config::load("last.json"),
             paused: false,
@@ -258,6 +273,8 @@ impl Shell {
             search_focus: cx.focus_handle(),
             window_size_draft: Settings::load().window_size,
             window_size_focus: cx.focus_handle(),
+            assets_draft: Settings::load().assets_dir,
+            assets_focus: cx.focus_handle(),
             appearance_watched: false,
             display_open: None,
             tray_expanded: true,
@@ -285,6 +302,7 @@ impl Shell {
         let (steam_api_key, steam_user) = (self.settings.steam_api_key.clone(), self.settings.steam_user.clone());
         self.settings = Settings { steam_api_key, steam_user, ..Settings::default() };
         self.window_size_draft.clear();
+        self.assets_draft.clear();
         self.sync_autostart();
         self.commit_playback();
     }
@@ -304,6 +322,23 @@ impl Shell {
 
     pub(crate) fn save_playlists(&self) {
         config::save("playlists.json", &self.playlists);
+    }
+
+    /// Library positions of the wallpapers that are not hidden.
+    pub(crate) fn visible_indices(&self) -> Vec<usize> {
+        (0..self.library.len()).filter(|&i| !self.hidden.contains(&self.library[i].key())).collect()
+    }
+
+    /// Hides or shows the ticked wallpapers (or, with nothing ticked, the selected one).
+    pub(crate) fn set_hidden_for(&mut self, keys: Vec<String>, hide: bool) {
+        let changed = hidden::set_hidden(&mut self.hidden, keys, hide);
+        config::save("hidden.json", &self.hidden);
+        self.checked.clear();
+        self.status = format!("{changed} wallpaper{} {}", if changed == 1 { "" } else { "s" }, if hide { "hidden" } else { "shown again" }).into();
+        // A hidden wallpaper leaves the grid, so close its panel.
+        if hide || self.view_hidden {
+            self.selected = None;
+        }
     }
 
     /// Reads the library again (after a download). Keeps the applied wallpaper if it is still there.
@@ -684,7 +719,7 @@ impl Shell {
             String::new()
         };
         if !items.is_empty() {
-            self.scan = Some(Scan::start(items));
+            self.scan = Some(Scan::start(items, self.settings.assets_arg()));
         }
     }
 
@@ -845,7 +880,11 @@ impl Shell {
         let (pick, all) = match self.settings.startup_mode {
             StartupMode::Nothing => return,
             StartupMode::Random => {
-                let index = random_below(self.library.len());
+                let visible = self.visible_indices();
+                if visible.is_empty() {
+                    return;
+                }
+                let index = visible[random_below(visible.len())];
                 self.apply_all(index);
                 return;
             }
@@ -1073,7 +1112,12 @@ impl Shell {
                 self.commit_playback();
             }
             Command::Random if !self.library.is_empty() => {
-                let all: Vec<usize> = (0..self.library.len()).collect();
+                let all = self.visible_indices();
+                if all.is_empty() {
+                    self.status = "Every wallpaper is hidden".into();
+                    self.sync_tray();
+                    return;
+                }
                 let index = pick_other(&all, self.active);
                 self.remember_last(ApplyTarget::Wallpaper(index), false);
                 self.apply(index);

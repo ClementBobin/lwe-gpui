@@ -120,7 +120,32 @@ impl Shell {
                 }))
         });
 
-        // Apply with its monitor chevron, Stop and Uninstall.
+        // Hide (or show again): the wallpaper leaves the grid and the random picks, nothing is deleted.
+        let is_hidden = self.hidden.contains(&key);
+        let hide = div()
+            .id("hide")
+            .size(px(32.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .bg(rgb(theme::card()))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::raised())))
+            .child(icon(if is_hidden { "eye" } else { "eye-off" }, 14., theme::muted()))
+            .tooltip(tooltip(if is_hidden { "Show again" } else { "Hide from the library" }))
+            .on_click(cx.listener({
+                let key = key.clone();
+                move |this, _: &ClickEvent, _, cx| {
+                    this.set_hidden_for(vec![key.clone()], !is_hidden);
+                    cx.notify();
+                }
+            }));
+
+        // Apply with its monitor chevron, Stop, Hide and Uninstall.
         let apply_row = div()
             .flex()
             .gap_1()
@@ -149,6 +174,7 @@ impl Shell {
                         cx.notify();
                     })),
             )
+            .child(hide)
             .children(uninstall);
 
         // Type / Resolution / Size.

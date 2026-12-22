@@ -38,7 +38,7 @@ pub struct Scan {
 }
 
 impl Scan {
-    pub fn start(items: Vec<ScanItem>) -> Arc<Scan> {
+    pub fn start(items: Vec<ScanItem>, assets_dir: Option<String>) -> Arc<Scan> {
         let scan = Arc::new(Scan {
             total: items.len(),
             scanned: AtomicUsize::new(0),
@@ -51,7 +51,7 @@ impl Scan {
         let queue = Arc::new(Mutex::new(VecDeque::from(items)));
         let running = Arc::new(AtomicUsize::new(WORKERS));
         for _ in 0..WORKERS {
-            let (scan, queue, running) = (scan.clone(), queue.clone(), running.clone());
+            let (scan, queue, running, assets_dir) = (scan.clone(), queue.clone(), running.clone(), assets_dir.clone());
             thread::spawn(move || {
                 loop {
                     if scan.abort.load(Ordering::Relaxed) {
@@ -61,7 +61,7 @@ impl Scan {
                     if let Ok(mut current) = scan.current.lock() {
                         *current = item.title.clone();
                     }
-                    match test_one(&item.dir, &scan.abort) {
+                    match test_one(&item.dir, &scan.abort, assets_dir.as_deref()) {
                         Test::Done(status, errors) => {
                             if let Ok(mut results) = scan.results.lock() {
                                 results.push((item.key, status, errors));
@@ -114,8 +114,12 @@ enum Test {
     NoBackend,
 }
 
-fn test_one(dir: &PathBuf, abort: &AtomicBool) -> Test {
-    let spawned = Command::new("linux-wallpaperengine")
+fn test_one(dir: &PathBuf, abort: &AtomicBool, assets_dir: Option<&str>) -> Test {
+    let mut command = Command::new("linux-wallpaperengine");
+    if let Some(assets) = assets_dir {
+        command.args(["--assets-dir", assets]);
+    }
+    let spawned = command
         .args(["--window", "0x0x1x1", "--silent", "--bg"])
         .arg(dir)
         .stdin(Stdio::null())

@@ -137,6 +137,9 @@ pub struct Settings {
     /// Where that server listens (OpenRGB's default is 127.0.0.1:6742).
     pub led_host: String,
     pub led_port: u16,
+    /// Folder of Wallpaper Engine's `assets`, for when the renderer does not find it by itself
+    /// (`--assets-dir`). Empty means automatic.
+    pub assets_dir: String,
     /// The tinted gradient behind the app; off gives a flat background.
     pub background_gradient: bool,
     /// Run the renderer in a normal window (`--window`) instead of on the desktop background.
@@ -178,6 +181,7 @@ impl Default for Settings {
             led_enabled: false,
             led_host: "127.0.0.1".to_string(),
             led_port: 6742,
+            assets_dir: String::new(),
             background_gradient: true,
             window_mode: false,
             window_size: String::new(),
@@ -194,6 +198,19 @@ impl Settings {
 
     pub fn save(&self) {
         config::save("settings.json", self);
+    }
+
+    /// The assets folder to hand to the renderer: the typed path without spaces around it, or
+    /// nothing when it is empty. A leading `~/` means the home folder.
+    pub fn assets_arg(&self) -> Option<String> {
+        let path = self.assets_dir.trim();
+        if path.is_empty() {
+            return None;
+        }
+        match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+            (Some(rest), Some(home)) => Some(std::path::Path::new(&home).join(rest).to_string_lossy().into_owned()),
+            _ => Some(path.to_string()),
+        }
     }
 
     /// Command line options for linux-wallpaperengine. Check them with `--help`.
@@ -231,6 +248,9 @@ impl Settings {
         for (name, value) in &audio.properties {
             args.extend(["--set-property".to_string(), format!("{name}={value}")]);
         }
+        if let Some(dir) = self.assets_arg() {
+            args.extend(["--assets-dir".to_string(), dir]);
+        }
         if self.window_mode {
             // Geometry is XxYxWxH. The backend then skips `--screen-root`.
             let (width, height) = parse_size(&self.window_size).unwrap_or((1920, 1080));
@@ -253,5 +273,15 @@ mod tests {
         let found: Vec<&str> = args.windows(2).filter(|pair| pair[0] == "--set-property").map(|pair| pair[1].as_str()).collect();
         assert_eq!(found, ["bloom=1", "speed=0.5"]);
         assert!(!Settings::default().renderer_args(&WallpaperOverride::default(), false, "DP-1").contains(&"--set-property".to_string()));
+    }
+
+    #[test]
+    fn assets_folder_is_passed_only_when_set() {
+        let none = Settings::default().renderer_args(&WallpaperOverride::default(), false, "DP-1");
+        assert!(!none.contains(&"--assets-dir".to_string()));
+        let settings = Settings { assets_dir: "  /games/we/assets ".into(), ..Settings::default() };
+        let args = settings.renderer_args(&WallpaperOverride::default(), false, "DP-1");
+        let at = args.iter().position(|arg| arg == "--assets-dir").expect("option present");
+        assert_eq!(args[at + 1], "/games/we/assets");
     }
 }

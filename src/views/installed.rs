@@ -11,7 +11,7 @@ use crate::{
     types::{
         AgeRating, Compat, FilterGroup, KINDS, LibrarySort, Wallpaper, is_category_tag, kind_label, normalize,
     },
-    ui::{artwork, edit_text, ghost_button, heading, icon, search_field},
+    ui::{artwork, edit_text, ghost_button, heading, icon, pill, search_field},
     views::filters::{FilterOption, FilterSection},
 };
 
@@ -20,6 +20,9 @@ impl Shell {
     fn card(&self, index: usize, side: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let wallpaper = &self.library[index];
         let selected = self.selected == Some(index);
+        let hidden = self.hidden.contains(&wallpaper.key());
+        let ticked = self.checked.contains(&wallpaper.key());
+        let multi = self.multi_select;
         let playing = self.screens.iter().any(|&(_, wallpaper)| wallpaper == index);
         let compat = self
             .compat
@@ -34,7 +37,8 @@ impl Shell {
             .rounded_xl()
             .overflow_hidden()
             .border_2()
-            .border_color(if selected { rgb(theme::accent()).into() } else { hsla(0., 0., 0., 0.) })
+            .border_color(if selected || ticked { rgb(theme::accent()).into() } else { hsla(0., 0., 0., 0.) })
+            .opacity(if hidden { 0.55 } else { 1. })
             .cursor_pointer()
             .child(artwork(wallpaper, index, self.settings.animate_previews))
             .child(
@@ -56,8 +60,26 @@ impl Shell {
                     .truncate()
                     .child(wallpaper.title.clone()),
             )
+            // Hidden wallpapers (only seen in the hidden view) carry a crossed eye.
+            .children((hidden && !multi).then(|| {
+                div().absolute().top_2().left_2().child(icon("eye-off", 16., 0xffffff))
+            }))
+            // Select mode: a box in the top left corner.
+            .children(multi.then(|| {
+                div()
+                    .absolute()
+                    .top_2()
+                    .left_2()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .bg(hsla(0., 0., 0., 0.55))
+                    .child(icon(if ticked { "square-check" } else { "square" }, 18., if ticked { theme::accent() } else { 0xffffff }))
+            }))
             // Top left: this wallpaper is playing on a monitor.
-            .children(playing.then(|| {
+            .children((playing && !multi && !hidden).then(|| {
                 div()
                     .absolute()
                     .top_2()
@@ -83,7 +105,14 @@ impl Shell {
                     .border_color(hsla(0., 0., 0., 0.5))
             }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.select(index);
+                if this.multi_select {
+                    let key = this.library[index].key();
+                    if !this.checked.remove(&key) {
+                        this.checked.insert(key);
+                    }
+                } else {
+                    this.select(index);
+                }
                 cx.notify();
             }))
     }
@@ -113,9 +142,11 @@ impl Shell {
     }
 
     /// Library positions that pass the filters and the search, in the chosen order.
-    fn shown_wallpapers(&self) -> Vec<usize> {
+    /// Hidden wallpapers only show in the hidden view, and then they are the only ones.
+    pub(crate) fn shown_wallpapers(&self) -> Vec<usize> {
         let query = self.library_applied.trim().to_lowercase();
         let mut shown: Vec<usize> = (0..self.library.len())
+            .filter(|&i| self.hidden.contains(&self.library[i].key()) == self.view_hidden)
             .filter(|&i| self.passes_filters(i))
             .filter(|&i| query.is_empty() || self.library[i].title.to_lowercase().contains(&query))
             .collect();
@@ -209,8 +240,47 @@ impl Shell {
         ]
     }
 
+    /// The bar of select mode: how many are ticked, select all / none, and Hide or Show.
+    fn selection_bar(&self, shown_keys: &[String], cx: &mut Context<Self>) -> Div {
+        let count = self.checked.len();
+        let all = shown_keys.to_vec();
+        let hide = !self.view_hidden;
+        let ticked: Vec<String> = self.checked.iter().cloned().collect();
+        let action = pill(
+            "selection-action",
+            if hide { "eye-off" } else { "eye" },
+            if hide { format!("Hide {count}") } else { format!("Show {count} again") },
+            false,
+            count > 0,
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if !ticked.is_empty() {
+                this.set_hidden_for(ticked.clone(), hide);
+                cx.notify();
+            }
+        }));
+        div()
+            .flex()
+            .justify_center()
+            .items_center()
+            .gap_2()
+            .child(div().text_color(rgb(theme::muted())).child(format!("{count} selected")))
+            .child(pill("select-all", "square-check", "Select all shown", false, false).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.checked = all.iter().cloned().collect();
+                    cx.notify();
+                },
+            )))
+            .child(pill("select-none", "x", "Clear", false, false).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.checked.clear();
+                cx.notify();
+            })))
+            .child(action)
+    }
+
     pub(crate) fn installed(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let shown = self.shown_wallpapers();
+        let shown_keys: Vec<String> = shown.iter().map(|&i| self.library[i].key()).collect();
 
         let details = if self.selected.is_some() { theme::DETAILS_WIDTH } else { 0. };
         let width = f32::from(window.viewport_size().width)
@@ -222,7 +292,10 @@ impl Shell {
         let side = ((width - (columns - 1) as f32 * theme::GAP) / columns as f32).max(80.);
         let row_height = side + theme::GAP;
         let rows = shown.len().div_ceil(columns);
-        let source = if self.real { "Wallpapers downloaded to your system" } else { "Placeholder wallpapers (no Steam library found)" };
+        let hidden_count = self.hidden.len();
+        let source = if self.view_hidden {
+            "Hidden wallpapers. They stay installed and are skipped by Random."
+        } else if self.real { "Wallpapers downloaded to your system" } else { "Placeholder wallpapers (no Steam library found)" };
 
         let search = search_field(
             "installed-search",
@@ -267,14 +340,45 @@ impl Shell {
                     .justify_between()
                     .items_start()
                     .child(heading("Installed", source))
-                    .child(ghost_button("refresh-library", "refresh", "Refresh").on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            this.refresh_library();
-                            cx.notify();
-                        },
-                    ))),
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                pill(
+                                    "view-hidden",
+                                    if self.view_hidden { "eye" } else { "eye-off" },
+                                    if self.view_hidden { "Back to library".to_string() } else { format!("Hidden ({hidden_count})") },
+                                    false,
+                                    self.view_hidden,
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.view_hidden = !this.view_hidden;
+                                    this.checked.clear();
+                                    this.selected = None;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                pill("select-mode", "square-check", "Select", false, self.multi_select).on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.multi_select = !this.multi_select;
+                                        this.checked.clear();
+                                        this.selected = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(ghost_button("refresh-library", "refresh", "Refresh").on_click(cx.listener(
+                                |this, _: &ClickEvent, _, cx| {
+                                    this.refresh_library();
+                                    cx.notify();
+                                },
+                            ))),
+                    ),
             )
             .child(div().flex().justify_center().items_center().gap_2().child(search).child(filter).child(sort))
+            .children(self.multi_select.then(|| self.selection_bar(&shown_keys, cx)))
             .child(
                 // Only the visible rows are built, so large libraries stay cheap.
                 uniform_list(

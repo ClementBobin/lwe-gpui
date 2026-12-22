@@ -6,6 +6,7 @@ mod compat;
 mod overrides;
 mod display;
 mod filter;
+pub mod hidden;
 mod page;
 mod playlist;
 pub mod properties;
