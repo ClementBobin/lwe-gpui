@@ -1,6 +1,6 @@
 - [] Mass Unsubscribe
 - [] Theme preset
-- [] Workshop
+- [x] Workshop
 - [] UX/UI
 - [] Status bar
 - [] Transition?
