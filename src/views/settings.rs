@@ -3,9 +3,9 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, deferred, d
 use crate::{
     app::{Popup, SettingMenu, Shell},
     theme,
-    types::{Compat, GridSize, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
+    types::{Compat, GridSize, MAX_SCAN_WORKERS, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
     ui::{
-        edit_text, ghost_button, heading, icon, popup_item, row, row_with, settings_card, switch, text_field,
+        edit_text, ghost_button, heading, icon, icon_button, popup_item, row, row_with, settings_card, switch, text_field,
     },
 };
 
@@ -342,15 +342,22 @@ impl Shell {
     fn compatibility_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
         let action = if self.scan.is_some() {
-            ghost_button("stop-scan", "square", "Stop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            div().child(ghost_button("stop-scan", "square", "Stop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.stop_scan();
                 cx.notify();
-            }))
+            })))
         } else {
-            ghost_button("rescan", "scan", "Rescan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.start_scan(true);
-                cx.notify();
-            }))
+            div()
+                .flex()
+                .gap_2()
+                .child(ghost_button("scan-new", "scan", "Scan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.start_scan(false);
+                    cx.notify();
+                })))
+                .child(ghost_button("rescan-all", "refresh", "Rescan all").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.start_scan(true);
+                    cx.notify();
+                })))
         };
         let scan = div()
             .flex()
@@ -380,10 +387,47 @@ impl Shell {
             |this| this.window_expanded = !this.window_expanded,
             cx,
         );
-        let mut rows = vec![
-            scan,
-            row_with(window_label, self.switch_for("Run in window mode", s.window_mode, |s| &mut s.window_mode, false, None, cx)),
-        ];
+        let scan_label = div().flex().flex_col().child(self.expander(
+            "scan-expand",
+            "Scan options",
+            self.scan_expanded,
+            |this| this.scan_expanded = !this.scan_expanded,
+            cx,
+        ));
+        let mut rows = vec![scan, scan_label];
+        if self.scan_expanded {
+            let workers = s.scan_workers;
+            let step = |id: &'static str, icon_name: &'static str, delta: isize, cx: &mut Context<Self>| {
+                icon_button(id, icon_name).border_1().border_color(rgb(theme::line())).rounded_lg().on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.settings.scan_workers =
+                            this.settings.scan_workers.saturating_add_signed(delta).clamp(1, MAX_SCAN_WORKERS);
+                        this.save_settings();
+                        cx.notify();
+                    },
+                ))
+            };
+            rows.push(row_with(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child("Parallel tests")
+                    .child(div().text_xs().text_color(rgb(theme::muted())).child("Wallpapers tested at once (the next scan uses it). More is faster but heavier.")),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(step("workers-less", "minus", -1, cx))
+                    .child(div().w(px(24.)).flex().justify_center().child(workers.to_string()))
+                    .child(step("workers-more", "plus", 1, cx)),
+            ));
+            rows.push(self.toggle("Only test new or changed wallpapers", s.scan_only_new, |s| &mut s.scan_only_new, cx));
+            rows.push(div().text_xs().text_color(rgb(theme::muted())).child(
+                "Results are saved, so \"Scan\" skips what was tested after its last change. \"Rescan all\" overrides \
+                 that and tests everything again. Results you set by hand are never replaced.",
+            ));
+        }
+        rows.push(row_with(window_label, self.switch_for("Run in window mode", s.window_mode, |s| &mut s.window_mode, false, None, cx)));
         if self.window_expanded {
             let field = text_field("window-size", &self.window_size_focus, &self.window_size_draft, "1920x1080", 110., window)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {

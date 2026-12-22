@@ -18,7 +18,6 @@ use crate::types::{Compat, classify_compat};
 
 /// How long each wallpaper gets before it counts as running fine.
 const TEST_TIME: Duration = Duration::from_secs(5);
-const WORKERS: usize = 3;
 
 pub struct ScanItem {
     pub key: String,
@@ -38,7 +37,8 @@ pub struct Scan {
 }
 
 impl Scan {
-    pub fn start(items: Vec<ScanItem>, assets_dir: Option<String>) -> Arc<Scan> {
+    pub fn start(items: Vec<ScanItem>, assets_dir: Option<String>, workers: usize) -> Arc<Scan> {
+        let workers = workers.clamp(1, crate::types::MAX_SCAN_WORKERS);
         let scan = Arc::new(Scan {
             total: items.len(),
             scanned: AtomicUsize::new(0),
@@ -49,8 +49,8 @@ impl Scan {
             results: Mutex::new(Vec::new()),
         });
         let queue = Arc::new(Mutex::new(VecDeque::from(items)));
-        let running = Arc::new(AtomicUsize::new(WORKERS));
-        for _ in 0..WORKERS {
+        let running = Arc::new(AtomicUsize::new(workers));
+        for _ in 0..workers {
             let (scan, queue, running, assets_dir) = (scan.clone(), queue.clone(), running.clone(), assets_dir.clone());
             thread::spawn(move || {
                 loop {

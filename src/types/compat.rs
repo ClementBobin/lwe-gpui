@@ -50,6 +50,21 @@ impl Compat {
     }
 }
 
+/// Most wallpapers a scan tests at the same time.
+pub const MAX_SCAN_WORKERS: usize = 8;
+
+/// Whether a scan should test a wallpaper. `modified` is the Unix time its folder last changed.
+/// Without a result it always does; a result chosen by hand never. With `only_new`, an
+/// automatic result is kept until the wallpaper changes after it (an update from the Workshop);
+/// without it every automatic result is tested again.
+pub fn needs_test(record: Option<&CompatRecord>, modified: u64, only_new: bool) -> bool {
+    match record {
+        None => true,
+        Some(record) if record.manual => false,
+        Some(record) => !only_new || modified > record.tested,
+    }
+}
+
 /// What is known about one wallpaper, saved in `compatibility.json` by wallpaper key.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CompatRecord {
@@ -121,6 +136,20 @@ pub fn classify(stderr: &str, exited_early: bool) -> (Compat, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scans_test_only_what_is_new_or_changed_unless_overridden() {
+        let record = |manual: bool, tested: u64| super::CompatRecord { status: super::Compat::Perfect, errors: Vec::new(), manual, tested };
+        // Never tested: always.
+        assert!(super::needs_test(None, 0, true));
+        // Tested after its last change: skipped when only new ones are wanted, tested otherwise.
+        assert!(!super::needs_test(Some(&record(false, 100)), 50, true));
+        assert!(super::needs_test(Some(&record(false, 100)), 50, false));
+        // Changed after the test (updated): tested again.
+        assert!(super::needs_test(Some(&record(false, 100)), 150, true));
+        // A status chosen by hand is never overwritten.
+        assert!(!super::needs_test(Some(&record(true, 100)), 150, false));
+    }
+
     use super::*;
 
     #[test]

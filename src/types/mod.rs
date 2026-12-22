@@ -18,7 +18,7 @@ mod workshop;
 
 pub(crate) use audio::plan as audio_plan;
 pub use command::Command;
-pub use compat::{Compat, CompatRecord, classify as classify_compat};
+pub use compat::{Compat, CompatRecord, MAX_SCAN_WORKERS, classify as classify_compat, needs_test};
 pub use overrides::WallpaperOverride;
 pub use display::Display;
 pub use filter::{

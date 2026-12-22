@@ -28,7 +28,7 @@ use crate::{
         hidden,
         properties::{self, Properties},
         startup::{LastApplied, Pick, StartupMode, parse_pick},
-        Command, Compat, CompatRecord, Display, DisplayGroup, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
+        needs_test, Command, Compat, CompatRecord, Display, DisplayGroup, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
         ThemeMode, Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
     },
 };
@@ -129,6 +129,7 @@ pub struct Shell {
     /// Displays page: the monitor whose details are open.
     pub(crate) display_open: Option<usize>,
     pub(crate) tray_expanded: bool,
+    pub(crate) scan_expanded: bool,
     pub(crate) window_expanded: bool,
     pub(crate) backend: Backend,
     pub(crate) status: SharedString,
@@ -278,6 +279,7 @@ impl Shell {
             appearance_watched: false,
             display_open: None,
             tray_expanded: true,
+            scan_expanded: false,
             window_expanded: true,
             backend: Backend::default(),
             status: "No active wallpaper".into(),
@@ -697,29 +699,34 @@ impl Shell {
         changed
     }
 
-    /// Tests every wallpaper that has no result yet. `retest` first forgets the automatic ones.
-    pub(crate) fn start_scan(&mut self, retest: bool) {
+    /// Tests the wallpapers that need it (see `needs_test`): the new and the changed ones, or all
+    /// of them when the setting is off. `force` overrides the cache and tests every wallpaper
+    /// again. Results chosen by hand are never touched.
+    pub(crate) fn start_scan(&mut self, force: bool) {
         if self.scan.is_some() {
             return;
         }
-        if retest {
-            self.compat.retain(|_, record| record.manual);
-        }
+        let only_new = self.settings.scan_only_new && !force;
         let items: Vec<ScanItem> = self
             .library
             .iter()
-            .filter(|w| !self.compat.contains_key(&w.key()))
-            .filter_map(|w| Some(ScanItem { key: w.key(), title: w.title.clone(), dir: w.dir.clone()? }))
+            .filter_map(|w| Some((w, w.dir.clone()?)))
+            .filter(|(w, dir)| needs_test(self.compat.get(&w.key()), meta::modified(dir), only_new))
+            .map(|(w, dir)| ScanItem { key: w.key(), title: w.title.clone(), dir })
             .collect();
+        // An old automatic result must not outrank the new one (a worse result replaces a milder one).
+        for item in &items {
+            self.compat.remove(&item.key);
+        }
         self.scan_note = if !self.real {
             "No Steam library found, so there is nothing to scan.".into()
         } else if items.is_empty() {
-            "Every wallpaper has been tested already.".into()
+            "Nothing new to test: every wallpaper has a result already.".into()
         } else {
             String::new()
         };
         if !items.is_empty() {
-            self.scan = Some(Scan::start(items, self.settings.assets_arg()));
+            self.scan = Some(Scan::start(items, self.settings.assets_arg(), self.settings.scan_workers));
         }
     }
 

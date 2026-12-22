@@ -11,10 +11,9 @@
 - [x] Display split/group
 - [x] clone single wallpaper/stetch single wallpaper/wallpaper per display?
 - [x] advance details options
-- [] hidden wallpaper like on steam for games?
+- [x] hidden wallpaper like on steam for games?
 - [x] list wallpaper propreties and allow users to change them
-- [] manual asset folder
-- [] wallpaper media engine
+- [x] manual asset folder
 - [] système « Ambilight » RGBIC qui suit l’image en temps réel
 
 # System tray:
@@ -24,4 +23,4 @@
 - [x] pause
 
 # Compatibility
-- [] add nested option to set nb of worker and cache results to only test newer one with possiblity to override
+- [x] add nested option to set nb of worker and cache results to only test newer one with possiblity to override

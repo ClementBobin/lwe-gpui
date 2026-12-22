@@ -47,6 +47,12 @@ fn resolution(dir: &Path) -> Option<(u32, u32)> {
     imagesize::size(image).ok().map(|size| (size.width as u32, size.height as u32))
 }
 
+/// Unix time a wallpaper folder last changed: its newest of the folder itself and project.json.
+pub fn modified(dir: &Path) -> u64 {
+    let of = |path: &Path| unix(fs::metadata(path).and_then(|meta| meta.modified())).unwrap_or(0);
+    of(dir).max(of(&dir.join("project.json")))
+}
+
 fn unix(time: std::io::Result<SystemTime>) -> Option<u64> {
     time.ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
 }

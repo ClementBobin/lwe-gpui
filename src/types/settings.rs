@@ -137,6 +137,10 @@ pub struct Settings {
     /// Where that server listens (OpenRGB's default is 127.0.0.1:6742).
     pub led_host: String,
     pub led_port: u16,
+    /// How many wallpapers the compatibility scan tests at once (1 to 8).
+    pub scan_workers: usize,
+    /// A scan skips wallpapers that already have a result, unless they changed since.
+    pub scan_only_new: bool,
     /// Folder of Wallpaper Engine's `assets`, for when the renderer does not find it by itself
     /// (`--assets-dir`). Empty means automatic.
     pub assets_dir: String,
@@ -181,6 +185,8 @@ impl Default for Settings {
             led_enabled: false,
             led_host: "127.0.0.1".to_string(),
             led_port: 6742,
+            scan_workers: 3,
+            scan_only_new: true,
             assets_dir: String::new(),
             background_gradient: true,
             window_mode: false,
