@@ -15,6 +15,14 @@
 - [x] list wallpaper propreties and allow users to change them
 - [x] manual asset folder
 - [] système « Ambilight » RGBIC qui suit l’image en temps réel
+- [] check compatibility on apply
+- [] install/uninstall using steam sdk
+- [] see all tag on details
+- [] workshop see rating
+- [] assets folder can move a folder from dolphin to input to auto add
+- [] playlist editor
+- [] hidden is more hide
+- [] audio wallpaper engine?
 
 # System tray:
 - [x] random wallpaper (system tray)
