@@ -78,6 +78,16 @@ impl Shell {
                 this.run_apply(target, Screens::All);
                 cx.notify();
             }));
+            let startup = popup_item(
+                ("apply-startup", number),
+                false,
+                div().flex().items_center().gap_2().child(icon("power", 14., theme::muted())).child("Start with this at launch"),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.set_startup_choice(target);
+                this.popup = None;
+                cx.notify();
+            }));
             // Only a wallpaper can be stretched, and only over two or more monitors.
             let stretch: Vec<Stateful<Div>> = if matches!(target, ApplyTarget::Wallpaper(_)) && self.displays.len() >= 2 {
                 let line = |id: (&'static str, usize), label: String| {
@@ -124,7 +134,9 @@ impl Shell {
                     .children(items)
                     .child(popup_rule())
                     .child(all)
-                    .children(stretch),
+                    .children(stretch)
+                    .child(popup_rule())
+                    .child(startup),
             )
             .with_priority(2)
         });

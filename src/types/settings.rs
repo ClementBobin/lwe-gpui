@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::DisplayGroup;
+use crate::types::{DisplayGroup, startup::StartupMode};
 use crate::{config, types::WallpaperOverride};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +122,10 @@ pub struct Settings {
     pub launch_on_startup: bool,
     /// When started with the session, stay in the tray instead of opening the window.
     pub minimize_on_startup: bool,
+    /// What to play when the app starts (see `StartupMode`).
+    pub startup_mode: StartupMode,
+    /// The wallpaper or playlist for `StartupMode::Chosen` (see `startup::Pick`).
+    pub startup_choice: String,
     pub theme: ThemeMode,
     pub grid_size: GridSize,
     /// Scaling chosen for one monitor (by name); monitors not listed use `scaling`.
@@ -165,6 +169,8 @@ impl Default for Settings {
             tray_enabled: true,
             launch_on_startup: false,
             minimize_on_startup: false,
+            startup_mode: StartupMode::Nothing,
+            startup_choice: String::new(),
             theme: ThemeMode::System,
             grid_size: GridSize::Medium,
             monitor_scaling: HashMap::new(),

@@ -3,7 +3,7 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, deferred, d
 use crate::{
     app::{Popup, SettingMenu, Shell},
     theme,
-    types::{Compat, GridSize, Scaling, Settings, ThemeMode, parse_size},
+    types::{Compat, GridSize, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
     ui::{
         edit_text, ghost_button, heading, icon, popup_item, row, row_with, settings_card, switch, text_field,
     },
@@ -223,7 +223,27 @@ impl Shell {
                 div().text_xs().text_color(rgb(theme::muted())).child("Takes effect the next time the app starts")
             }));
 
+        let startup_select = self.setting_select(
+            "startup-select",
+            SettingMenu::Startup,
+            s.startup_mode.label().to_string(),
+            StartupMode::ALL.iter().map(|mode| mode.label().to_string()).collect(),
+            StartupMode::ALL.iter().position(|&mode| mode == s.startup_mode).unwrap_or(usize::MAX),
+            |s, i| s.startup_mode = StartupMode::ALL[i],
+            cx,
+        );
+        let startup_note = match s.startup_mode {
+            StartupMode::Nothing => "The desktop is left as it is.".to_string(),
+            StartupMode::Last => "Starts with what you applied last, on the same monitors.".to_string(),
+            StartupMode::Random => "Starts with a random installed wallpaper on every monitor.".to_string(),
+            StartupMode::Chosen => match self.startup_choice_name() {
+                Some(name) => format!("Starts with {name} on every monitor. Change it from the Apply menu of another one."),
+                None => "Nothing chosen yet: open the Apply menu (the arrow) of a wallpaper or playlist and pick \"Start with this at launch\".".to_string(),
+            },
+        };
         let mut rows = vec![
+            row("On startup, play", startup_select),
+            div().text_xs().text_color(rgb(theme::muted())).child(startup_note),
             self.toggle("Pause on fullscreen apps", s.pause_on_fullscreen, |s| &mut s.pause_on_fullscreen, cx),
             self.toggle_then(
                 "Launch on startup",

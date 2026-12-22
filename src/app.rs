@@ -26,6 +26,7 @@ use crate::{
     theme,
     types::{
         properties::{self, Properties},
+        startup::{LastApplied, Pick, StartupMode, parse_pick},
         Command, Compat, CompatRecord, Display, DisplayGroup, Filters, LibrarySort, Page, Playlist, PlaylistDraft, Running, Settings,
         ThemeMode, Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopState,
     },
@@ -91,6 +92,8 @@ pub struct Shell {
     pub(crate) history: Vec<usize>,
     /// Keys of the last applied wallpapers, newest first (`recent.json`).
     pub(crate) recent: Vec<String>,
+    /// Applied last by the user (`last.json`), for "start with the last one".
+    pub(crate) last: LastApplied,
     /// Monitors that currently show one wallpaper stretched across them.
     pub(crate) spans: Vec<Vec<String>>,
     /// Displays page: the monitors picked for a new group.
@@ -170,6 +173,7 @@ pub enum SettingMenu {
     Fps,
     Scaling,
     Theme,
+    Startup,
 }
 
 /// Which way to move in a rotating playlist.
@@ -242,6 +246,7 @@ impl Shell {
             running: None,
             history: Vec::new(),
             recent: config::load("recent.json"),
+            last: config::load("last.json"),
             paused: false,
             spans: Vec::new(),
             leds: None,
@@ -772,6 +777,9 @@ impl Shell {
     /// monitor, on a chosen one (which also becomes the target), or on all of them.
     pub(crate) fn run_apply(&mut self, target: ApplyTarget, screens: Screens) {
         self.popup = None;
+        if !matches!(screens, Screens::Stretched | Screens::Group(_)) {
+            self.remember_last(target, screens == Screens::All);
+        }
         if let Screens::One(display) = screens {
             self.set_target(display);
         }
@@ -792,6 +800,69 @@ impl Shell {
             ApplyTarget::Wallpaper(index) if all => self.apply_all(index),
             ApplyTarget::Wallpaper(index) => self.apply(index),
             ApplyTarget::Playlist(index) => self.start_playlist(index, all),
+        }
+    }
+
+    /// The text that stands for a wallpaper or playlist in the settings and `last.json`.
+    fn pick_text(&self, target: ApplyTarget) -> Option<String> {
+        match target {
+            ApplyTarget::Wallpaper(index) => Some(Pick::Wallpaper(&self.library.get(index)?.key()).text()),
+            ApplyTarget::Playlist(index) => Some(Pick::Playlist(&self.playlists.get(index)?.name).text()),
+        }
+    }
+
+    /// Notes what the user applied, for "start with the last wallpaper or playlist".
+    fn remember_last(&mut self, target: ApplyTarget, all: bool) {
+        if let Some(pick) = self.pick_text(target) {
+            self.last = LastApplied { pick, all };
+            config::save("last.json", &self.last);
+        }
+    }
+
+    /// "Start with this at launch": the wallpaper or playlist the app starts with from now on.
+    pub(crate) fn set_startup_choice(&mut self, target: ApplyTarget) {
+        let Some(pick) = self.pick_text(target) else { return };
+        self.settings.startup_choice = pick;
+        self.settings.startup_mode = StartupMode::Chosen;
+        self.save_settings();
+        self.status = "The app will start with this".into();
+    }
+
+    /// The name of the chosen startup wallpaper or playlist, if it still exists.
+    pub(crate) fn startup_choice_name(&self) -> Option<String> {
+        match parse_pick(&self.settings.startup_choice)? {
+            Pick::Wallpaper(key) => self.library.iter().find(|w| w.key() == key).map(|w| w.title.clone()),
+            Pick::Playlist(name) => self.playlists.iter().find(|p| p.name == name).map(|p| format!("{} (playlist)", p.name)),
+        }
+    }
+
+    /// Plays what the startup setting asks for. Called once, when the app has started.
+    /// Random and chosen wallpapers fill every monitor; "last" repeats what it was.
+    pub fn run_startup(&mut self) {
+        if !self.real || self.library.is_empty() || self.displays.is_empty() {
+            return;
+        }
+        let (pick, all) = match self.settings.startup_mode {
+            StartupMode::Nothing => return,
+            StartupMode::Random => {
+                let index = random_below(self.library.len());
+                self.apply_all(index);
+                return;
+            }
+            StartupMode::Last => (self.last.pick.clone(), self.last.all),
+            StartupMode::Chosen => (self.settings.startup_choice.clone(), true),
+        };
+        match parse_pick(&pick) {
+            Some(Pick::Wallpaper(key)) => match self.library.iter().position(|w| w.key() == key) {
+                Some(index) if all => self.apply_all(index),
+                Some(index) => self.apply(index),
+                None => self.status = "The startup wallpaper is not installed any more".into(),
+            },
+            Some(Pick::Playlist(name)) => match self.playlists.iter().position(|p| p.name == name) {
+                Some(index) => self.start_playlist(index, all),
+                None => self.status = "The startup playlist does not exist any more".into(),
+            },
+            None => {}
         }
     }
 
@@ -1003,10 +1074,13 @@ impl Shell {
             }
             Command::Random if !self.library.is_empty() => {
                 let all: Vec<usize> = (0..self.library.len()).collect();
-                self.apply(pick_other(&all, self.active));
+                let index = pick_other(&all, self.active);
+                self.remember_last(ApplyTarget::Wallpaper(index), false);
+                self.apply(index);
             }
             Command::PlayRecent(key) => {
                 if let Some(index) = self.library.iter().position(|w| w.key() == key) {
+                    self.remember_last(ApplyTarget::Wallpaper(index), false);
                     self.apply(index);
                 }
             }

@@ -80,7 +80,9 @@ fn main() {
             })
             .detach();
 
-            Shell::new(cx, tray)
+            let mut shell = Shell::new(cx, tray);
+            shell.run_startup();
+            shell
         });
 
         // Closing the last window quits, unless the tray keeps the app running.

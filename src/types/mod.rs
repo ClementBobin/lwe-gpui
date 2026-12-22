@@ -11,6 +11,7 @@ mod playlist;
 pub mod properties;
 mod settings;
 mod span;
+pub mod startup;
 mod wallpaper;
 mod workshop;
 

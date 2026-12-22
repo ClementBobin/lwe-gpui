@@ -4,7 +4,7 @@
 - [] UX/UI
 - [] Status bar
 - [] Transition?
-- [] start execute random wallpaper/playlist or specify wallpaper/playlist
+- [x] start execute random wallpaper/playlist or specify wallpaper/playlist
 - [] screensaver?
 - [x] LED Hardware Support
 - [x] Fine-Tuned Control
@@ -15,6 +15,7 @@
 - [x] list wallpaper propreties and allow users to change them
 - [] manual asset folder
 - [] wallpaper media engine
+- [] système « Ambilight » RGBIC qui suit l’image en temps réel
 
 # System tray:
 - [x] random wallpaper (system tray)
