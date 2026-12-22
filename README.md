@@ -64,7 +64,7 @@ one of them stops all of them. The span uses the scaling of its first monitor. T
 
 - **Browsing** uses the Steamworks SDK: Steam must be running, with an account that owns Wallpaper
   Engine. No API key is needed. Steam shows Wallpaper Engine as running while you browse, until the
-  helper closes (45 seconds after the last request). Pages hold 50 items.
+  helper closes (45 seconds after the last request), or as soon as all downloads and unsubscribes are done. Pages hold 50 items.
   Preview images and avatars are cached in `~/.cache/lwe-gpui`.
 - **Details** show the star rating, the download size and the creator (click to open the profile in Steam).
 - **Subscribe / Unsubscribe** use the Steamworks SDK. Steam must be running, with an account that owns

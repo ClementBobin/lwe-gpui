@@ -55,6 +55,8 @@ pub struct Shell {
     pub(crate) unsubscribe_armed: Option<Vec<String>>,
     /// The subscribe or unsubscribe request waiting for Steam's answers.
     pub(crate) steam_job: Option<SteamJob>,
+    /// Subscribe and unsubscribe helpers still running, including those waiting for a download.
+    steam_helpers: usize,
     /// What the last Steam action did.
     pub(crate) steam_note: String,
     /// Unsubscribed wallpapers whose files Steam may not have removed yet; left out of the library.
@@ -255,6 +257,7 @@ impl Shell {
             uninstall_armed: None,
             unsubscribe_armed: None,
             steam_job: None,
+            steam_helpers: 0,
             steam_note: String::new(),
             unsubscribed: BTreeSet::new(),
             library_sort: LibrarySort::Name,
@@ -433,6 +436,7 @@ impl Shell {
         self.steam_note = "Contacting Steam...".into();
         cx.notify();
 
+        self.steam_helpers += 1;
         let (sender, events) = async_channel::unbounded();
         std::thread::spawn(move || {
             // Steam removes files only once nothing runs as Wallpaper Engine.
@@ -470,6 +474,10 @@ impl Shell {
                         shell.refresh_library();
                         shell.steam_note = "Downloaded. It is now in Installed.".into();
                     }
+                    // The channel closes when this helper has exited.
+                    if closed {
+                        shell.steam_helper_done();
+                    }
                     cx.notify();
                 });
                 answered |= finished;
@@ -479,6 +487,16 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    /// Once the last download or unsubscribe is over, closes the browsing helper too, so Steam
+    /// stops showing Wallpaper Engine as running. Browsing again starts it again.
+    fn steam_helper_done(&mut self) {
+        self.steam_helpers = self.steam_helpers.saturating_sub(1);
+        if self.steam_helpers == 0 {
+            // Waits for a query in progress, so not on the UI thread.
+            std::thread::spawn(steam_browse::close);
+        }
     }
 
     fn finish_steam_request(&mut self, action: steam::Action, succeeded: &[String], total: usize, error: Option<&str>) {

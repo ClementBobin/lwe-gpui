@@ -25,6 +25,8 @@ const IN_FLIGHT: usize = 8;
 const POLL: Duration = Duration::from_millis(50);
 /// Give up when Steam has not answered anything for this long.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+/// Time for Steam to mark a new subscription, before a missing mark means it was cancelled.
+const SETTLE: Duration = Duration::from_secs(5);
 /// Stop watching a download that has not moved for this long (Steam carries on by itself).
 const STALL_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -183,12 +185,17 @@ fn helper(action: Action, ids: Vec<String>) {
         thread::sleep(POLL);
     }
 
+    let started = Instant::now();
     let mut moved = Instant::now();
     let mut progress = 0;
     while !downloads.is_empty() && moved.elapsed() < STALL_TIMEOUT {
         client.run_callbacks();
         downloads.retain(|&id| {
             let state = ugc.item_state(PublishedFileId(id));
+            // Unsubscribed in the meantime: it will never arrive.
+            if started.elapsed() > SETTLE && !state.contains(ItemState::SUBSCRIBED) {
+                return false;
+            }
             let busy = ItemState::NEEDS_UPDATE | ItemState::DOWNLOADING | ItemState::DOWNLOAD_PENDING;
             let done = state.contains(ItemState::INSTALLED) && !state.intersects(busy);
             if done {
