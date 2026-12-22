@@ -50,6 +50,15 @@ impl Compat {
     }
 }
 
+/// A wallpaper that has played this long without printing an error counts as working.
+pub const CLEAN_RUN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether a running wallpaper has earned a Perfect result: it is still running after
+/// `CLEAN_RUN` and its renderer printed no error.
+pub fn clean_run_passed(running_for: Option<std::time::Duration>, no_errors: bool) -> bool {
+    no_errors && running_for.is_some_and(|time| time >= CLEAN_RUN)
+}
+
 /// Most wallpapers a scan tests at the same time.
 pub const MAX_SCAN_WORKERS: usize = 8;
 
@@ -181,5 +190,14 @@ fine", false);
     fn known_harmless_wayland_messages_are_ignored() {
         let output = "The platform does not provide the window position";
         assert_eq!(classify(output, false).0, Compat::Perfect);
+    }
+
+    #[test]
+    fn a_long_clean_run_counts_as_working() {
+        use std::time::Duration;
+        assert!(clean_run_passed(Some(Duration::from_secs(30)), true));
+        assert!(!clean_run_passed(Some(Duration::from_secs(29)), true));
+        assert!(!clean_run_passed(Some(Duration::from_secs(300)), false));
+        assert!(!clean_run_passed(None, true));
     }
 }

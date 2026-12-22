@@ -8,6 +8,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
+    time::{Duration, Instant},
 };
 
 /// Lines kept for the log viewer; the oldest are dropped.
@@ -27,6 +28,8 @@ struct Instance {
     command: String,
     /// Frozen with SIGSTOP.
     paused: bool,
+    /// When the process was started.
+    started: Instant,
 }
 
 #[derive(Default)]
@@ -91,7 +94,7 @@ impl Backend {
         if let Some(stderr) = child.stderr.take() {
             pump(stderr, screen.to_string(), true, self.logs.clone());
         }
-        self.instances.insert(screen.to_string(), Instance { child, command, paused: false });
+        self.instances.insert(screen.to_string(), Instance { child, command, paused: false, started: Instant::now() });
         Ok(())
     }
 
@@ -110,6 +113,12 @@ impl Backend {
     /// True when the renderer on `screen` quit by itself (it crashed or refused the wallpaper).
     pub fn has_exited(&mut self, screen: &str) -> bool {
         self.instances.get_mut(screen).is_some_and(|instance| matches!(instance.child.try_wait(), Ok(Some(_))))
+    }
+
+    /// How long the renderer called `screen` has been running; `None` when it is not running.
+    pub fn running_for(&mut self, screen: &str) -> Option<Duration> {
+        let instance = self.instances.get_mut(screen)?;
+        matches!(instance.child.try_wait(), Ok(None)).then(|| instance.started.elapsed())
     }
 
     pub fn stop_screen(&mut self, screen: &str) {
@@ -144,7 +153,7 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     /// A fake renderer that records how it was started and then stays alive.
     fn install_fake_renderer(dir: &Path) {

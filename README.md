@@ -128,3 +128,7 @@ Right-click the tray icon:
 Turn this off with "Keep running in the tray" in Settings. `lwe-gpui --background` starts
 in the tray without a window. The tray needs a StatusNotifier host: KDE, XFCE and most
 panels have one; GNOME needs the AppIndicator extension. Without one, closing the window quits.
+
+### Wallpapers you play are checked too
+
+While a wallpaper plays, the app reads what the renderer prints. Errors set or worsen its compatibility result at once. A wallpaper that has run for 30 seconds without printing any error, and has no result yet, is marked **Perfect** (not while paused). A result you set by hand is never changed, and results only get worse this way: use **Rescan all** to test again.

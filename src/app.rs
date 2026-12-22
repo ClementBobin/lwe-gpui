@@ -857,6 +857,14 @@ impl Shell {
                 self.backend.log_lines_for(&renderer).into_iter().filter(|l| l.is_error).map(|l| l.text).collect();
             let exited = self.backend.has_exited(&renderer);
             if stderr.is_empty() && !exited {
+                // Nothing wrong for a good while: Perfect, unless there is a result already.
+                // Not while frozen, because a paused renderer proves nothing.
+                if !self.paused
+                    && !self.compat.contains_key(&key)
+                    && crate::types::clean_run_passed(self.backend.running_for(&renderer), true)
+                {
+                    changed |= self.set_auto_compat(&key, Compat::Perfect, Vec::new());
+                }
                 continue;
             }
             let (status, errors) = crate::types::classify_compat(&stderr.join("\n"), exited);
