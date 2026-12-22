@@ -152,8 +152,6 @@ pub struct Settings {
     pub window_mode: bool,
     /// Size of that window as "1920x1080"; empty means 1920x1080.
     pub window_size: String,
-    /// Steam Web API key for browsing the Workshop. `STEAM_API_KEY` also works.
-    pub steam_api_key: String,
     /// Steam account for `steamcmd` downloads (it must have logged in once already).
     pub steam_user: String,
 }
@@ -194,7 +192,6 @@ impl Default for Settings {
             background_gradient: true,
             window_mode: false,
             window_size: String::new(),
-            steam_api_key: String::new(),
             steam_user: String::new(),
         }
     }

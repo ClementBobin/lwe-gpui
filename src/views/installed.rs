@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use crate::{
     app::Shell,
+    system::steam,
     theme,
     types::{
         AgeRating, Compat, FilterGroup, KINDS, LibrarySort, Wallpaper, is_category_tag, kind_label, normalize,
@@ -276,6 +277,26 @@ impl Shell {
                 cx.notify();
             })))
             .child(action)
+            .child(self.unsubscribe_selection(cx))
+    }
+
+    /// Mass unsubscribe of the ticked wallpapers, on the second press.
+    fn unsubscribe_selection(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ids: Vec<String> = self.checked.iter().filter(|key| steam::is_item_id(key)).cloned().collect();
+        let count = ids.len();
+        let armed = self.unsubscribe_armed.as_ref() == Some(&ids);
+        let label = if armed {
+            format!("Click again to unsubscribe {count}")
+        } else {
+            format!("Unsubscribe {count}")
+        };
+        pill("selection-unsubscribe", "trash", label, false, armed).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                if count > 0 {
+                    this.press_unsubscribe(ids.clone(), cx);
+                }
+            },
+        ))
     }
 
     pub(crate) fn installed(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -371,6 +392,7 @@ impl Shell {
                             )
                             .child(ghost_button("refresh-library", "refresh", "Refresh").on_click(cx.listener(
                                 |this, _: &ClickEvent, _, cx| {
+                                    this.unsubscribed.clear();
                                     this.refresh_library();
                                     cx.notify();
                                 },
@@ -379,6 +401,7 @@ impl Shell {
             )
             .child(div().flex().justify_center().items_center().gap_2().child(search).child(filter).child(sort))
             .children(self.multi_select.then(|| self.selection_bar(&shown_keys, cx)))
+            .children(self.steam_line().map(|line| line.flex().justify_center()))
             .child(
                 // Only the visible rows are built, so large libraries stay cheap.
                 uniform_list(

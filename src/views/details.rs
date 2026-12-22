@@ -1,6 +1,8 @@
 use gpui::{ClickEvent, Context, Div, ElementId, FontWeight, Stateful, div, prelude::*, px, rgb};
 
 use crate::{
+    config,
+    system::steam,
     app::{ApplyTarget, DetailsMenu, Shell},
     system::meta::format_size,
     theme,
@@ -79,6 +81,7 @@ impl Shell {
             this.menu = None;
             this.popup = None;
             this.uninstall_armed = None;
+            this.unsubscribe_armed = None;
             cx.notify();
         }));
 
@@ -203,6 +206,11 @@ impl Shell {
         let settings_block = self.wallpaper_settings(index, &key, &overrides, cx);
         let properties_block = self.properties_block(&key, &overrides, cx);
 
+        // Only Steam's own copies are subscriptions (not local folders or steamcmd downloads).
+        let subscribed = steam::is_item_id(&key)
+            && wallpaper.dir.as_ref().is_some_and(|dir| !dir.starts_with(config::data_dir()));
+        let unsubscribe = subscribed.then(|| self.unsubscribe_button(key.clone(), cx));
+
         div()
             .id("details-panel")
             .relative()
@@ -226,6 +234,8 @@ impl Shell {
                     .child(cover)
                     .child(title)
                     .child(apply_row)
+                    .children(unsubscribe)
+                    .children(self.steam_line())
                     .child(divider())
                     .child(facts)
                     .children(tags_block)

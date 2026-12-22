@@ -1,5 +1,5 @@
-//! Steam Workshop access: search through the Steam Web API, preview images,
-//! opening an item in Steam, and downloading with `steamcmd`.
+//! Steam Workshop access: search through the Steamworks SDK (see `steam_browse`), preview
+//! images, opening an item in Steam, and downloading with `steamcmd`.
 //!
 //! Blocking calls. Run them on a background thread.
 
@@ -16,11 +16,13 @@ use ureq::Agent;
 use crate::{
     config,
     library::WORKSHOP,
-    types::{Filters, QUERY_TEXT_SEARCH, QUERY_TREND, WorkshopItem},
+    system::steam_browse::{self, Reply, Request},
+    types::{Creator, Filters, QUERY_TEXT_SEARCH, QUERY_TREND, WorkshopItem},
 };
 
 const WALLPAPER_ENGINE: &str = "431960";
-const QUERY_URL: &str = "https://api.steampowered.com/IPublishedFileService/QueryFiles/v1/";
+/// Gives an item's size without a key.
+const DETAILS_URL: &str = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
 
 fn agent() -> Agent {
     Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into()
@@ -30,10 +32,6 @@ fn agent() -> Agent {
 fn plain(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
-
-/// Said when there is no Steam Web API key.
-pub const NO_KEY: &str = "Browsing needs a Steam Web API key. Get one at steamcommunity.com/dev/apikey, \
-                          then set steam_api_key in ~/.config/lwe-gpui/settings.json (or STEAM_API_KEY).";
 
 /// One request to the Workshop.
 pub struct Query {
@@ -59,84 +57,35 @@ pub struct Found {
 
 /// Searches the Workshop and downloads the preview images of the page.
 /// `filters` goes to Steam as required tags where it can, and is applied again to what comes back.
-pub fn search(key: &str, query: &Query, filters: &Filters) -> Result<Found, String> {
-    if key.is_empty() {
-        return Err(NO_KEY.to_string());
-    }
+pub fn search(query: &Query, filters: &Filters) -> Result<Found, String> {
     let text = query.text.trim();
     let query_type = if text.is_empty() { query.query_type } else { QUERY_TEXT_SEARCH };
-    let mut params: Vec<(String, String)> = [
-        ("key", key.to_string()),
-        ("appid", WALLPAPER_ENGINE.to_string()),
-        ("query_type", query_type.to_string()),
-        ("page", query.page.max(1).to_string()),
-        ("numperpage", query.per_page.to_string()),
-        ("return_tags", "true".to_string()),
-        ("return_previews", "true".to_string()),
-        ("return_short_description", "true".to_string()),
-    ]
-    .into_iter()
-    .map(|(name, value)| (name.to_string(), value))
-    .collect();
-    if let (QUERY_TREND, Some(days)) = (query_type, query.trend_days) {
-        params.push(("days".into(), days.to_string()));
-    }
-    if !text.is_empty() {
-        params.push(("search_text".into(), text.to_string()));
-    }
     // The query's own tags, then the ones the filter menu can ask of the server.
-    let mut required: Vec<String> = query.tags.clone();
+    let mut tags: Vec<String> = query.tags.clone();
     for tag in filters.server_tags() {
-        if !required.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
-            required.push(tag);
+        if !tags.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
+            tags.push(tag);
         }
     }
-    if !required.is_empty() {
-        params.push(("match_all_tags".into(), "true".into()));
-        for (i, tag) in required.into_iter().enumerate() {
-            params.push((format!("requiredtags[{i}]"), tag));
-        }
-    }
-
-    // Error texts must never contain the key.
-    let hide = |error: String| error.replace(key, "***");
-    let agent = agent();
-    let mut response = agent
-        .get(QUERY_URL)
-        .query_pairs(params)
-        .call()
-        .map_err(|error| hide(format!("Steam request failed: {error}")))?;
-    let body = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|error| hide(format!("Steam request failed: {error}")))?;
-    let json: Value = serde_json::from_str(&body).map_err(|error| format!("Unexpected reply from Steam: {error}"))?;
-
-    let total = json["response"]["total"].as_u64().unwrap_or(0) as usize;
-    let files = json["response"]["publishedfiledetails"].as_array().cloned().unwrap_or_default();
-    let mut found: Vec<(WorkshopItem, Option<String>)> = files
-        .iter()
-        .filter_map(|file| {
-            let item = WorkshopItem {
-                id: file["publishedfileid"].as_str()?.to_string(),
-                title: file["title"].as_str().unwrap_or("Untitled").to_string(),
-                description: file["short_description"].as_str().unwrap_or_default().to_string(),
-                creator: file["creator"].as_str().unwrap_or_default().to_string(),
-                tags: file["tags"]
-                    .as_array()
-                    .map(|tags| tags.iter().filter_map(|t| t["tag"].as_str()).map(str::to_string).collect())
-                    .unwrap_or_default(),
-                subscribers: file["lifetime_subscriptions"]
-                    .as_u64()
-                    .or_else(|| file["subscriptions"].as_u64())
-                    .unwrap_or(0),
-                preview: None,
-            };
-            Some((item, file["preview_url"].as_str().map(str::to_string)))
-        })
+    let reply = steam_browse::ask(Request::Query {
+        query_type,
+        text: text.to_string(),
+        tags,
+        trend_days: query.trend_days.filter(|_| query_type == QUERY_TREND),
+        page: query.page.max(1) as u32,
+    });
+    let (items, total) = match reply {
+        Reply::Found { items, total } => (items, total),
+        Reply::Failed(error) => return Err(error),
+        Reply::Creator { .. } => return Err("Unexpected reply from Steam".into()),
+    };
+    let mut found: Vec<(WorkshopItem, Option<String>)> = items
+        .into_iter()
         .filter(|(item, _)| plain(&item.id))
         .filter(|(item, _)| filters.matches_workshop(&item.tags))
+        .take(query.per_page)
         .collect();
+    let agent = agent();
 
     std::thread::scope(|scope| {
         let handles: Vec<_> = found
@@ -144,7 +93,7 @@ pub fn search(key: &str, query: &Query, filters: &Filters) -> Result<Found, Stri
             .map(|(item, url)| {
                 let agent = agent.clone();
                 scope.spawn(move || {
-                    item.preview = url.as_deref().and_then(|url| download_preview(&agent, &item.id, url));
+                    item.preview = url.as_deref().and_then(|url| download_image(&agent, "previews", &item.id, url));
                 })
             })
             .collect();
@@ -155,9 +104,40 @@ pub fn search(key: &str, query: &Query, filters: &Filters) -> Result<Found, Stri
     Ok(Found { items: found.into_iter().map(|(item, _)| item).collect(), total })
 }
 
+/// Name and picture of an author. Blocking.
+pub fn creator(id: &str) -> Result<Creator, String> {
+    let steam_id = id.parse().map_err(|_| "Invalid Steam id".to_string())?;
+    match steam_browse::ask(Request::Creator(steam_id)) {
+        Reply::Creator { name, avatar } => {
+            let avatar = avatar.and_then(|pixels| {
+                let dir = config::cache_dir().join("avatars");
+                fs::create_dir_all(&dir).ok()?;
+                let path = dir.join(format!("{steam_id}.png"));
+                steam_browse::save_avatar(pixels, &path).then_some(path)
+            });
+            Ok(Creator { name, avatar })
+        }
+        Reply::Failed(error) => Err(error),
+        Reply::Found { .. } => Err("Unexpected reply from Steam".into()),
+    }
+}
+
+/// Download size of an item in bytes. Blocking.
+pub fn size(id: &str) -> Option<u64> {
+    let mut response = agent().post(DETAILS_URL).send_form([("itemcount", "1"), ("publishedfileids[0]", id)]).ok()?;
+    let body = response.body_mut().read_to_string().ok()?;
+    parse_size(&serde_json::from_str(&body).ok()?)
+}
+
+fn parse_size(json: &Value) -> Option<u64> {
+    let size = &json["response"]["publishedfiledetails"][0]["file_size"];
+    // Steam sends some numbers as strings.
+    size.as_u64().or_else(|| size.as_str()?.parse().ok()).filter(|&bytes| bytes > 0)
+}
+
 /// Saves a preview in the cache folder (once) and returns its path.
-fn download_preview(agent: &Agent, id: &str, url: &str) -> Option<PathBuf> {
-    let dir = config::cache_dir().join("previews");
+fn download_image(agent: &Agent, folder: &str, id: &str, url: &str) -> Option<PathBuf> {
+    let dir = config::cache_dir().join(folder);
     for extension in ["jpg", "png", "gif"] {
         let cached = dir.join(format!("{id}.{extension}"));
         if cached.is_file() {
@@ -182,11 +162,20 @@ fn download_preview(agent: &Agent, id: &str, url: &str) -> Option<PathBuf> {
 /// Opens the item's Workshop page in the Steam client, where you can subscribe.
 /// Steam then downloads it into your library; use Refresh in Installed afterwards.
 pub fn open_in_steam(id: &str) -> Result<(), String> {
+    open_steam_page("CommunityFilePage", id)
+}
+
+/// Opens a person's community profile in the Steam client.
+pub fn open_profile(steam_id: &str) -> Result<(), String> {
+    open_steam_page("SteamIDPage", steam_id)
+}
+
+fn open_steam_page(page: &str, id: &str) -> Result<(), String> {
     if !plain(id) {
-        return Err("Invalid item id".to_string());
+        return Err("Invalid Steam id".to_string());
     }
     Command::new("xdg-open")
-        .arg(format!("steam://url/CommunityFilePage/{id}"))
+        .arg(format!("steam://url/{page}/{id}"))
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("Could not open Steam (xdg-open): {error}"))
@@ -215,4 +204,19 @@ pub fn steamcmd_download(user: &str, id: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn reads_the_size_as_number_or_text() {
+        let reply = |size: Value| json!({ "response": { "publishedfiledetails": [{ "file_size": size }] } });
+        assert_eq!(parse_size(&reply(json!("1048576"))), Some(1_048_576));
+        assert_eq!(parse_size(&reply(json!(5))), Some(5));
+        assert_eq!(parse_size(&reply(json!(0))), None);
+    }
 }

@@ -20,6 +20,7 @@ use crate::{
     system::{
         autostart, displays, led::Leds, meta,
         scan::{Scan, ScanItem},
+        steam, steam_browse,
         tray::{Tray, TrayState},
         workshop::{self, Query as WorkshopQuery},
     },
@@ -50,6 +51,14 @@ pub struct Shell {
     pub(crate) search_epoch: u64,
     /// The wallpaper whose Uninstall button was pressed once and now waits for a second press.
     pub(crate) uninstall_armed: Option<String>,
+    /// The wallpapers whose Unsubscribe button was pressed once and now waits for a second press.
+    pub(crate) unsubscribe_armed: Option<Vec<String>>,
+    /// The subscribe or unsubscribe request waiting for Steam's answers.
+    pub(crate) steam_job: Option<SteamJob>,
+    /// What the last Steam request did.
+    pub(crate) steam_note: String,
+    /// Unsubscribed wallpapers whose files Steam may not have removed yet; left out of the library.
+    pub(crate) unsubscribed: BTreeSet<String>,
     pub(crate) library_sort: LibrarySort,
     pub(crate) sort_desc: bool,
     /// The menu that floats over the page (filters, sort, or an Apply monitor list).
@@ -136,6 +145,13 @@ pub struct Shell {
     pub(crate) window_expanded: bool,
     pub(crate) backend: Backend,
     pub(crate) status: SharedString,
+}
+
+/// Progress of a subscribe or unsubscribe request.
+pub struct SteamJob {
+    pub action: steam::Action,
+    pub done: usize,
+    pub total: usize,
 }
 
 /// A dropdown that opens inside the details panel.
@@ -234,6 +250,10 @@ impl Shell {
             library_applied: String::new(),
             search_epoch: 0,
             uninstall_armed: None,
+            unsubscribe_armed: None,
+            steam_job: None,
+            steam_note: String::new(),
+            unsubscribed: BTreeSet::new(),
             library_sort: LibrarySort::Name,
             sort_desc: false,
             popup: None,
@@ -302,11 +322,11 @@ impl Shell {
         }
     }
 
-    /// Puts every preference back to its default. The Steam key and user stay, because they
+    /// Puts every preference back to its default. The Steam user stays, because it
     /// cannot be typed again from this page.
     pub(crate) fn reset_settings(&mut self) {
-        let (steam_api_key, steam_user) = (self.settings.steam_api_key.clone(), self.settings.steam_user.clone());
-        self.settings = Settings { steam_api_key, steam_user, ..Settings::default() };
+        let steam_user = self.settings.steam_user.clone();
+        self.settings = Settings { steam_user, ..Settings::default() };
         self.window_size_draft.clear();
         self.assets_draft.clear();
         self.sync_autostart();
@@ -347,18 +367,136 @@ impl Shell {
         }
     }
 
-    /// Reads the library again (after a download). Keeps the applied wallpaper if it is still there.
+    /// Reads the library again. Monitors and the selection follow their wallpapers by key,
+    /// because library positions shift; a monitor whose wallpaper is gone stops.
     pub(crate) fn refresh_library(&mut self) {
-        let applied = self.active.map(|i| self.library[i].key());
-        let (library, real) = library::load();
+        let key_of = |i: usize| self.library.get(i).map(Wallpaper::key);
+        let playing: Vec<(String, String)> =
+            self.screens.iter().filter_map(|(screen, i)| Some((screen.clone(), key_of(*i)?))).collect();
+        let selected = self.selected.and_then(key_of);
+        let (mut library, real) = library::load();
+        let own = config::data_dir();
+        // Copies made by steamcmd are not subscriptions, so they stay.
+        library.retain(|w| {
+            !self.unsubscribed.contains(&w.key()) || w.dir.as_ref().is_some_and(|dir| dir.starts_with(&own))
+        });
         self.library = library;
         self.real = real;
-        self.selected = None;
-        self.active = applied
-            .as_ref()
-            .and_then(|key| self.library.iter().position(|w| w.key() == *key));
-        if applied.is_some() && self.active.is_none() {
-            self.stop();
+        let position = |key: &str| self.library.iter().position(|w| w.key() == key);
+        self.selected = selected.and_then(|key| position(&key));
+        self.screens = playing.into_iter().filter_map(|(screen, key)| Some((screen, position(&key)?))).collect();
+        self.history.clear();
+        self.sync_renderers();
+        if self.active.is_none() {
+            self.running = None;
+        }
+        if self.screens.is_empty() {
+            self.status = "No active wallpaper".into();
+        }
+    }
+
+    /// Unsubscribes on the second press for the same wallpapers. Returns whether it started.
+    pub(crate) fn press_unsubscribe(&mut self, ids: Vec<String>, cx: &mut Context<Self>) -> bool {
+        if self.steam_job.is_some() {
+            return false;
+        }
+        if self.unsubscribe_armed.as_ref() != Some(&ids) {
+            self.unsubscribe_armed = Some(ids);
+            cx.notify();
+            return false;
+        }
+        self.steam_request(steam::Action::Unsubscribe, ids, cx);
+        true
+    }
+
+    /// Asks Steam, through the Steamworks SDK, to subscribe to or unsubscribe from these items.
+    /// One request at a time; a download that follows a subscription does not block the next.
+    pub(crate) fn steam_request(&mut self, action: steam::Action, mut ids: Vec<String>, cx: &mut Context<Self>) {
+        ids.retain(|id| steam::is_item_id(id));
+        self.unsubscribe_armed = None;
+        if self.steam_job.is_some() {
+            return;
+        }
+        if ids.is_empty() {
+            self.steam_note = "None of these are Steam Workshop items".into();
+            cx.notify();
+            return;
+        }
+        let total = ids.len();
+        self.steam_job = Some(SteamJob { action, done: 0, total });
+        self.steam_note = "Contacting Steam...".into();
+        cx.notify();
+
+        let (sender, events) = async_channel::unbounded();
+        std::thread::spawn(move || {
+            // Steam removes files only once nothing runs as Wallpaper Engine.
+            if action == steam::Action::Unsubscribe {
+                steam_browse::close();
+            }
+            steam::run(action, &ids, sender);
+        });
+        cx.spawn(async move |this, cx| {
+            let (mut succeeded, mut done, mut error, mut answered) = (Vec::new(), 0, None, false);
+            loop {
+                let event = events.recv().await.ok();
+                let closed = event.is_none();
+                let mut installed = false;
+                match event {
+                    Some(steam::Event::Done(id, result)) => {
+                        done += 1;
+                        match result {
+                            Ok(()) => succeeded.push(id),
+                            Err(message) => error = Some(message),
+                        }
+                    }
+                    Some(steam::Event::Installed(_)) => installed = true,
+                    Some(steam::Event::Fatal(message)) => error = Some(message),
+                    None => {}
+                }
+                let finished = !answered && (done >= total || closed);
+                let alive = this.update(cx, |shell, cx| {
+                    if finished {
+                        shell.finish_steam_request(action, &succeeded, total, error.as_deref());
+                    } else if let Some(job) = shell.steam_job.as_mut().filter(|_| !answered) {
+                        job.done = done;
+                    }
+                    if installed {
+                        shell.refresh_library();
+                        shell.steam_note = "Downloaded. It is now in Installed.".into();
+                    }
+                    cx.notify();
+                });
+                answered |= finished;
+                if closed || alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn finish_steam_request(&mut self, action: steam::Action, succeeded: &[String], total: usize, error: Option<&str>) {
+        self.steam_job = None;
+        let count = succeeded.len();
+        let plural = if total == 1 { "" } else { "s" };
+        self.steam_note = match action {
+            steam::Action::Subscribe => {
+                for id in succeeded {
+                    self.unsubscribed.remove(id);
+                }
+                format!("Subscribed to {count} of {total} item{plural}. Steam is downloading.")
+            }
+            steam::Action::Unsubscribe => {
+                self.unsubscribed.extend(succeeded.iter().cloned());
+                for id in succeeded {
+                    self.checked.remove(id);
+                }
+                self.refresh_library();
+                format!("Unsubscribed from {count} of {total} item{plural}")
+            }
+        };
+        if let Some(error) = error.filter(|_| count < total) {
+            self.steam_note = format!("{}. {error}", self.steam_note.trim_end_matches('.'));
         }
     }
 
@@ -415,19 +553,7 @@ impl Shell {
             let _ = this.update(cx, |shell, cx| {
                 match removed {
                     Ok(()) => {
-                        // Library positions shift when one disappears, so follow the monitors by key.
-                        let playing: Vec<(String, String)> = shell
-                            .screens
-                            .iter()
-                            .filter_map(|(screen, i)| Some((screen.clone(), shell.library.get(*i)?.key())))
-                            .collect();
                         shell.refresh_library();
-                        shell.screens = playing
-                            .into_iter()
-                            .filter_map(|(screen, key)| {
-                                Some((screen, shell.library.iter().position(|w| w.key() == key)?))
-                            })
-                            .collect();
                         shell.meta.remove(&key);
                         shell.refresh_active();
                         shell.status = format!("Removed {title}").into();
@@ -438,14 +564,6 @@ impl Shell {
             });
         })
         .detach();
-    }
-
-    fn steam_api_key(&self) -> String {
-        if self.settings.steam_api_key.is_empty() {
-            std::env::var("STEAM_API_KEY").unwrap_or_default()
-        } else {
-            self.settings.steam_api_key.clone()
-        }
     }
 
     /// Searches the Workshop in the background and shows the result when it arrives.
@@ -538,7 +656,6 @@ impl Shell {
     }
 
     fn load_browse(&mut self, cx: &mut Context<Self>) {
-        let key = self.steam_api_key();
         let state = &mut self.workshop;
         let section = state.open_section.and_then(find_section);
         let query = WorkshopQuery {
@@ -562,7 +679,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { workshop::search(&key, &query, &filters) })
+                .spawn(async move { workshop::search(&query, &filters) })
                 .await;
             let _ = this.update(cx, |shell, cx| {
                 if shell.workshop.request != request {
@@ -588,12 +705,7 @@ impl Shell {
     /// Loads every Discover section. The starred ones go out together, the others one after the
     /// other behind them, so the page fills in from the top without a burst of requests.
     fn load_discover(&mut self, cx: &mut Context<Self>) {
-        let key = self.steam_api_key();
         self.workshop.error = None;
-        if key.is_empty() {
-            self.workshop.error = Some(workshop::NO_KEY.to_string());
-            return;
-        }
         self.workshop.discover_request += 1;
         let request = self.workshop.discover_request;
         let (starred, others): (Vec<&'static str>, Vec<&'static str>) = DISCOVER_SECTIONS
@@ -604,14 +716,14 @@ impl Shell {
             self.workshop.sections.insert(id, SectionState { loading: true, ..SectionState::default() });
         }
         for id in starred {
-            self.spawn_sections(vec![id], key.clone(), request, cx);
+            self.spawn_sections(vec![id], request, cx);
         }
-        self.spawn_sections(others, key, request, cx);
+        self.spawn_sections(others, request, cx);
         cx.notify();
     }
 
     /// Loads these sections one after the other and stores each as soon as it arrives.
-    fn spawn_sections(&self, ids: Vec<&'static str>, key: String, request: u64, cx: &mut Context<Self>) {
+    fn spawn_sections(&self, ids: Vec<&'static str>, request: u64, cx: &mut Context<Self>) {
         let filters = self.workshop.filters.clone();
         cx.spawn(async move |this, cx| {
             for id in ids {
@@ -624,10 +736,10 @@ impl Shell {
                     page: 1,
                     per_page: DISCOVER_LIMIT,
                 };
-                let (key, filters) = (key.clone(), filters.clone());
+                let filters = filters.clone();
                 let result = cx
                     .background_executor()
-                    .spawn(async move { workshop::search(&key, &query, &filters) })
+                    .spawn(async move { workshop::search(&query, &filters) })
                     .await;
                 let current = this.update(cx, |shell, cx| {
                     if shell.workshop.discover_request != request {
@@ -646,6 +758,41 @@ impl Shell {
                     break;
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Looks up an author's name and picture once; a failed request is tried again next time.
+    pub(crate) fn load_creator(&mut self, id: String, cx: &mut Context<Self>) {
+        if id.is_empty() || self.workshop.creators.contains_key(&id) {
+            return;
+        }
+        self.workshop.creators.insert(id.clone(), None);
+        cx.spawn(async move |this, cx| {
+            let wanted = id.clone();
+            let found = cx.background_executor().spawn(async move { workshop::creator(&wanted) }).await;
+            let _ = this.update(cx, |shell, cx| {
+                match found {
+                    Ok(creator) => shell.workshop.creators.insert(id, Some(creator)),
+                    Err(_) => shell.workshop.creators.remove(&id),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Fills in the selected item's size when the SDK did not give one.
+    pub(crate) fn load_size(&mut self, id: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let wanted = id.clone();
+            let found = cx.background_executor().spawn(async move { workshop::size(&wanted) }).await;
+            let _ = this.update(cx, |shell, cx| {
+                if let (Some(size), Some(item)) = (found, shell.workshop.selected.as_mut().filter(|item| item.id == id)) {
+                    item.size = size;
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -797,6 +944,8 @@ impl Shell {
         self.menu = None;
         self.popup = None;
         self.uninstall_armed = None;
+        self.unsubscribe_armed = None;
+        self.steam_note.clear();
         let wallpaper = &self.library[index];
         if let (Some(dir), false) = (wallpaper.dir.clone(), self.meta.contains_key(&wallpaper.key())) {
             let key = wallpaper.key();

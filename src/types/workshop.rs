@@ -1,9 +1,11 @@
 use std::{collections::HashMap, path::PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::types::{Filters, KINDS, WORKSHOP_RESOLUTIONS, kind_label, normalize};
 
 /// One wallpaper of the Steam Workshop.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct WorkshopItem {
     /// Steam's published file id. Equals the folder name once installed.
     pub id: String,
@@ -15,6 +17,33 @@ pub struct WorkshopItem {
     pub subscribers: u64,
     /// Downloaded copy of the preview image.
     pub preview: Option<PathBuf>,
+    /// Size of the download in bytes, 0 when Steam does not say.
+    pub size: u64,
+    /// `None` until somebody has voted.
+    pub rating: Option<Rating>,
+}
+
+/// What Steam's voters think of an item.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Rating {
+    /// Steam's own score, 0 to 1 (it weighs how many people voted).
+    pub score: f32,
+    pub votes: u64,
+}
+
+impl Rating {
+    /// Out of five stars, to one decimal.
+    pub fn stars(self) -> f32 {
+        (self.score.clamp(0., 1.) * 50.).round() / 10.
+    }
+}
+
+/// The public profile of an item's author.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Creator {
+    pub name: String,
+    /// Downloaded copy of the profile picture.
+    pub avatar: Option<PathBuf>,
 }
 
 impl WorkshopItem {
@@ -61,8 +90,7 @@ impl WorkshopSort {
         }
     }
 
-    /// Steam's `EPublishedFileQueryType` value (the Web API numbering, which is not the same as
-    /// the one of the Steamworks SDK).
+    /// Steam's `EUGCQuery` value.
     pub fn query_type(self) -> u32 {
         match self {
             WorkshopSort::Popular => 0,
@@ -74,7 +102,7 @@ impl WorkshopSort {
     }
 }
 
-/// Steam's `EPublishedFileQueryType` values used by the Discover sections and searches.
+/// Steam's `EUGCQuery` values used by the Discover sections and searches.
 pub const QUERY_NEWEST: u32 = 1;
 pub const QUERY_TREND: u32 = 3;
 pub const QUERY_TEXT_SEARCH: u32 = 12;
@@ -83,8 +111,8 @@ pub const QUERY_TEXT_SEARCH: u32 = 12;
 pub const TREND_DAYS: u32 = 30;
 /// Items per Discover section: two rows of six on a wide window.
 pub const DISCOVER_LIMIT: usize = 12;
-/// Items per page of the Browse grid.
-pub const PAGE_SIZE: usize = 60;
+/// Items per page of the Browse grid (the fixed page size of a Steamworks query).
+pub const PAGE_SIZE: usize = 50;
 /// Steam stops answering past this many results, so the page list stops there too.
 pub const MAX_RESULTS: usize = 50_000;
 
@@ -166,6 +194,8 @@ pub struct WorkshopState {
     pub loading: bool,
     pub error: Option<String>,
     pub selected: Option<WorkshopItem>,
+    /// Authors looked up so far, by Steam id. `None` while the request is running.
+    pub creators: HashMap<String, Option<Creator>>,
     /// Count searches, so a slow old reply cannot replace a newer one.
     pub request: u64,
     pub discover_request: u64,
@@ -193,6 +223,7 @@ impl Default for WorkshopState {
             loading: false,
             error: None,
             selected: None,
+            creators: HashMap::new(),
             request: 0,
             discover_request: 0,
             downloading: None,
@@ -221,6 +252,8 @@ mod tests {
             tags: tags.iter().map(|t| t.to_string()).collect(),
             subscribers: 0,
             preview: None,
+            size: 0,
+            rating: None,
         }
     }
 
@@ -229,6 +262,14 @@ mod tests {
         let item = item(&["Wallpaper", "Scene", "Nature", "Approved", "1920 x 1080", "Everyone"]);
         assert_eq!(item.kind().as_deref(), Some("Scene"));
         assert_eq!(item.resolution(), Some("1920 x 1080"));
+    }
+
+    #[test]
+    fn stars_keep_one_decimal() {
+        let stars = |score| Rating { score, votes: 1 }.stars();
+        assert_eq!(stars(0.0), 0.0);
+        assert_eq!(stars(0.8666), 4.3);
+        assert_eq!(stars(1.2), 5.0);
     }
 
     #[test]

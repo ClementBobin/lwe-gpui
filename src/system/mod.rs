@@ -5,5 +5,7 @@ pub mod displays;
 pub mod led;
 pub mod meta;
 pub mod scan;
+pub mod steam;
+pub mod steam_browse;
 pub mod tray;
 pub mod workshop;

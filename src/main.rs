@@ -52,6 +52,10 @@ fn show_window(shell: &Entity<Shell>, cx: &mut App) {
 }
 
 fn main() {
+    // Started by ourselves to talk to Steam: no window, no tray.
+    if system::steam::run_helper_if_asked() {
+        return;
+    }
     let (commands, receiver) = async_channel::unbounded::<Command>();
     // Started before the window, so we know whether closing the window may keep the app alive.
     let tray = Settings::load().tray_enabled.then(|| Tray::start(commands)).flatten();

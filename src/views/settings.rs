@@ -703,8 +703,8 @@ impl Shell {
             .child(header)
             .child(columns)
             .child(div().text_color(rgb(theme::muted())).child(
-                "Saved in ~/.config/lwe-gpui/settings.json. Workshop options are edited there: \
-                 steam_api_key (to browse) and steam_user (for steamcmd downloads).",
+                "Saved in ~/.config/lwe-gpui/settings.json. steam_user (for \
+                 steamcmd downloads) is edited there.",
             ))
     }
 }

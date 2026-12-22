@@ -22,7 +22,7 @@ src/
   backend.rs      starts/stops linux-wallpaperengine
   config.rs       JSON files in ~/.config/lwe-gpui (settings, playlists)
   types/          data types: Wallpaper, Page, KindFilter, Settings, Display, Playlist
-  system/         monitors (Wayland xdg-output, X11 RandR, CLI fallback), wallpaper size/resolution, compatibility scan, the system tray, and the Steam Workshop (HTTP, steamcmd)
+  system/         monitors (Wayland xdg-output, X11 RandR, CLI fallback), wallpaper size/resolution, compatibility scan, the system tray, and the Steam Workshop (Steamworks SDK, steamcmd)
   ui/             reusable pieces: buttons, icons, artwork, search field, heading/fact
   views/          sidebar, installed (grid), details, displays, settings, playlists, playlist_editor, workshop, status_bar
 ```
@@ -62,11 +62,21 @@ one of them stops all of them. The span uses the scaling of its first monitor. T
 
 ## Workshop
 
-- **Browsing** uses Steam's Web API. Get a free key at <https://steamcommunity.com/dev/apikey>
-  and put it in `~/.config/lwe-gpui/settings.json` as `"steam_api_key"` (or export `STEAM_API_KEY`).
-  Preview images are cached in `~/.cache/lwe-gpui/previews`.
-- **Getting a wallpaper**: "Open in Steam" opens its page in the Steam client. Subscribe there,
-  and when Steam has downloaded it press Refresh in Installed.
+- **Browsing** uses the Steamworks SDK: Steam must be running, with an account that owns Wallpaper
+  Engine. No API key is needed. Steam shows Wallpaper Engine as running while you browse, until the
+  helper closes (45 seconds after the last request). Pages hold 50 items.
+  Preview images and avatars are cached in `~/.cache/lwe-gpui`.
+- **Details** show the star rating, the download size and the creator (click to open the profile in Steam).
+- **Subscribe / Unsubscribe** use the Steamworks SDK. Steam must be running, with an account that owns
+  Wallpaper Engine. **Subscribe** (Workshop details) downloads the wallpaper and adds it to Installed.
+  **Unsubscribe** (details panel) asks for a second click.
+- **Mass unsubscribe**: on Installed press **Select**, tick wallpapers (or **Select all shown**), then
+  press **Unsubscribe N** twice.
+- The SDK runs in a short-lived helper (`lwe-gpui --steam-helper`), so Steam shows Wallpaper Engine as
+  running only while a request or download is in progress.
+- `cargo run` finds `libsteam_api.so` by itself. If you copy or install the binary, put that file next to
+  it (it is in `target/<profile>/build/steamworks-sys-*/out/`).
+- Flatpak Steam is not expected to work with the SDK.
 - **Optional**: set `"steam_user"` in `settings.json` to get a "Download with steamcmd" button. The account
   must own Wallpaper Engine and have logged in with `steamcmd +login <user>` once (no password prompt here).
   Files go to `~/.local/share/lwe-gpui/workshop`, which Installed also reads.

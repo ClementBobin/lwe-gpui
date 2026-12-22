@@ -5,10 +5,10 @@ use gpui::{
 
 use crate::{
     app::{ApplyTarget, Shell},
-    system::workshop,
+    system::{meta::format_size, steam, workshop},
     theme,
     types::{
-        AgeRating, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, FilterGroup, KINDS, SectionState,
+        AgeRating, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, FilterGroup, KINDS, Rating, SectionState,
         WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopItem, WorkshopMode, WorkshopSort, kind_label, normalize,
     },
     ui::{
@@ -45,6 +45,41 @@ fn page_numbers(current: usize, last: usize) -> Vec<Option<usize>> {
         before = page;
     }
     out
+}
+
+/// Five stars, filled to the tenth of a star, with the number and the vote count.
+fn rating_row(rating: Option<Rating>) -> Div {
+    const SIZE: f32 = 16.;
+    let stars = rating.map_or(0., Rating::stars);
+    let row = (0..5).map(move |i| {
+        let fill = (stars - i as f32).clamp(0., 1.);
+        div()
+            .relative()
+            .size(px(SIZE))
+            .flex_none()
+            .child(icon("star", SIZE, theme::muted()))
+            // The filled star is cut off at the fraction this star stands for.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .h(px(SIZE))
+                    .w(px(SIZE * fill))
+                    .overflow_hidden()
+                    .child(icon("star-filled", SIZE, theme::accent())),
+            )
+    });
+    let label = match rating {
+        Some(rating) => format!("{stars:.1} / 5 ({} vote{})", rating.votes, if rating.votes == 1 { "" } else { "s" }),
+        None => "Not rated".to_string(),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().flex().children(row))
+        .child(div().text_xs().text_color(rgb(theme::muted())).child(label))
 }
 
 impl Shell {
@@ -126,6 +161,12 @@ impl Shell {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.workshop.selected = Some(chosen.clone());
                 this.workshop.notice = None;
+                this.unsubscribe_armed = None;
+                this.steam_note.clear();
+                this.load_creator(chosen.creator.clone(), cx);
+                if chosen.size == 0 {
+                    this.load_size(chosen.id.clone(), cx);
+                }
                 cx.notify();
             }))
     }
@@ -349,34 +390,34 @@ impl Shell {
         let title = div()
             .flex()
             .flex_col()
+            .gap_2()
             .child(div().text_lg().font_weight(FontWeight::BOLD).child(item.title.clone()))
-            .children((!item.creator.is_empty()).then(|| {
-                div().truncate().text_color(rgb(theme::muted())).child(format!("by {}", item.creator))
-            }));
+            .child(rating_row(item.rating))
+            .children((!item.creator.is_empty()).then(|| self.creator_row(item.creator.clone(), cx)));
 
         // Once downloaded the wallpaper can be applied from here (to one monitor or all).
-        // Before that: one Download button, and a way to get it through Steam instead.
-        let steamcmd = !self.settings.steam_user.is_empty();
-        let download_id = item.id.clone();
-        let download = primary_button(
-            "workshop-download",
+        // Before that: Subscribe, and a steamcmd download when a Steam user is set.
+        let busy = self.steam_job.is_some();
+        let subscribe_id = item.id.clone();
+        let subscribe = primary_button(
+            "workshop-subscribe",
             Some("download"),
-            if downloading { "Downloading..." } else { "Download" },
+            if busy { "Waiting for Steam..." } else { "Subscribe" },
         )
         .flex_1()
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if steamcmd {
-                this.download_workshop(download_id.clone(), cx);
-            } else {
-                this.workshop.notice = Some(match workshop::open_in_steam(&download_id) {
-                    Ok(()) => "Opened in Steam. Subscribe there, wait for the download, then press Refresh in Installed. \
-                               To download from here instead, set steam_user in the settings file."
-                        .to_string(),
-                    Err(error) => error,
-                });
-                cx.notify();
-            }
+            this.steam_request(steam::Action::Subscribe, vec![subscribe_id.clone()], cx);
         }));
+        let download_id = item.id.clone();
+        let download = (!self.settings.steam_user.is_empty()).then(|| {
+            icon_button("workshop-download", "download")
+                .border_1()
+                .border_color(rgb(theme::line()))
+                .tooltip(tooltip(if downloading { "Downloading..." } else { "Download with steamcmd" }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.download_workshop(download_id.clone(), cx);
+                }))
+        });
         let open_id = item.id.clone();
         let open_in_steam = icon_button("open-in-steam", "external-link")
             .border_1()
@@ -384,15 +425,20 @@ impl Shell {
             .tooltip(tooltip("Open in Steam"))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.workshop.notice = Some(match workshop::open_in_steam(&open_id) {
-                    Ok(()) => "Opened in Steam. Subscribe there, wait for the download, then press Refresh in Installed."
-                        .to_string(),
+                    Ok(()) => "Opened in Steam.".to_string(),
                     Err(error) => error,
                 });
                 cx.notify();
             }));
         let action = match installed_at {
-            Some(library_index) => self.apply_button(ApplyTarget::Wallpaper(library_index), cx).into_any_element(),
-            None => div().flex().gap_1().child(download).child(open_in_steam).into_any_element(),
+            Some(library_index) => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(self.apply_button(ApplyTarget::Wallpaper(library_index), cx))
+                .child(self.unsubscribe_button(item.id.clone(), cx))
+                .into_any_element(),
+            None => div().flex().gap_1().child(subscribe).children(download).child(open_in_steam).into_any_element(),
         };
 
         let facts = div()
@@ -401,7 +447,12 @@ impl Shell {
             .gap_3()
             .child(fact_icon("layers", "Type", item.kind().unwrap_or_else(|| "N/A".to_string())))
             .child(fact_icon("monitor", "Resolution", item.resolution().unwrap_or("N/A").to_string()))
-            .child(fact_icon("users", "Subscribers", item.subscribers.to_string()));
+            .child(fact_icon("users", "Subscribers", item.subscribers.to_string()))
+            .child(fact_icon(
+                "hard-drive",
+                "Size",
+                if item.size > 0 { format_size(item.size) } else { "N/A".to_string() },
+            ));
 
         let close = close_button("close-workshop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.workshop.selected = None;
@@ -431,6 +482,7 @@ impl Shell {
                     .child(cover)
                     .child(title)
                     .child(action)
+                    .children(self.steam_line())
                     .children(self.workshop.notice.clone().map(|notice| {
                         div().text_xs().text_color(rgb(theme::muted())).child(notice)
                     }))
@@ -442,6 +494,69 @@ impl Shell {
                     })),
             )
             .child(close)
+    }
+
+    /// The author's picture and name; a click opens the profile in Steam.
+    fn creator_row(&self, id: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let found = self.workshop.creators.get(&id);
+        let creator = found.and_then(Option::as_ref);
+        let name = match (creator, found) {
+            (Some(creator), _) => creator.name.clone(),
+            (None, Some(_)) => "Loading...".to_string(),
+            (None, None) => id.clone(),
+        };
+        let avatar = creator.and_then(|creator| creator.avatar.clone()).map(|path| {
+            div().size(px(24.)).flex_none().rounded_full().overflow_hidden().child(picture(Some(&path), 1, false))
+        });
+        div()
+            .id("workshop-creator")
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_color(rgb(theme::muted()))
+            .cursor_pointer()
+            .hover(|style| style.text_color(rgb(theme::fg())))
+            .children(avatar)
+            .child(div().min_w_0().truncate().child(format!("by {name}")))
+            .child(icon("external-link", 12., theme::muted()))
+            .tooltip(tooltip("Open the creator's profile in Steam"))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let Err(error) = workshop::open_profile(&id) {
+                    this.workshop.notice = Some(error);
+                    cx.notify();
+                }
+            }))
+    }
+
+    /// "Unsubscribe", which asks to be pressed twice.
+    pub(crate) fn unsubscribe_button(&self, id: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ids = vec![id];
+        let armed = self.unsubscribe_armed.as_ref() == Some(&ids);
+        let label = if self.steam_job.is_some() {
+            "Waiting for Steam..."
+        } else if armed {
+            "Click again to unsubscribe"
+        } else {
+            "Unsubscribe"
+        };
+        button("unsubscribe", label, armed).justify_center().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.press_unsubscribe(ids.clone(), cx);
+        }))
+    }
+
+    /// Progress or result of the last Steam request.
+    pub(crate) fn steam_line(&self) -> Option<Div> {
+        let text = match &self.steam_job {
+            Some(job) if job.total > 1 => {
+                let verb = match job.action {
+                    steam::Action::Subscribe => "Subscribing",
+                    steam::Action::Unsubscribe => "Unsubscribing",
+                };
+                format!("{verb}... {}/{}", job.done, job.total)
+            }
+            _ => self.steam_note.clone(),
+        };
+        (!text.is_empty()).then(|| div().flex_none().text_xs().text_color(rgb(theme::muted())).child(text))
     }
 
     pub(crate) fn workshop_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
