@@ -108,18 +108,29 @@ pub fn search(query: &Query, filters: &Filters) -> Result<Found, String> {
 pub fn creator(id: &str) -> Result<Creator, String> {
     let steam_id = id.parse().map_err(|_| "Invalid Steam id".to_string())?;
     match steam_browse::ask(Request::Creator(steam_id)) {
-        Reply::Creator { name, avatar } => {
-            let avatar = avatar.and_then(|pixels| {
-                let dir = config::cache_dir().join("avatars");
-                fs::create_dir_all(&dir).ok()?;
-                let path = dir.join(format!("{steam_id}.png"));
-                steam_browse::save_avatar(pixels, &path).then_some(path)
-            });
-            Ok(Creator { name, avatar })
-        }
+        Reply::Creator { name } => Ok(Creator { name, avatar: avatar(steam_id) }),
         Reply::Failed(error) => Err(error),
         Reply::Found { .. } => Err("Unexpected reply from Steam".into()),
     }
+}
+
+/// The author's picture, from the public profile page (no key needed). The SDK is not used for
+/// it: it returns a "?" placeholder for strangers until their picture has arrived.
+fn avatar(steam_id: u64) -> Option<PathBuf> {
+    let agent = agent();
+    let url = format!("https://steamcommunity.com/profiles/{steam_id}/?xml=1");
+    let body = agent.get(&url).call().ok()?.body_mut().read_to_string().ok()?;
+    // Not the "avatars" folder, which may hold saved placeholders.
+    download_image(&agent, "creator-avatars", &steam_id.to_string(), parse_avatar(&body)?)
+}
+
+/// The first `avatarMedium` of a profile's XML (later ones belong to groups).
+fn parse_avatar(xml: &str) -> Option<&str> {
+    let (_, rest) = xml.split_once("<avatarMedium>")?;
+    let (value, _) = rest.split_once("</avatarMedium>")?;
+    let value = value.trim();
+    let url = value.strip_prefix("<![CDATA[").and_then(|v| v.strip_suffix("]]>")).unwrap_or(value);
+    url.starts_with("https://").then_some(url)
 }
 
 /// Download size of an item in bytes. Blocking.
@@ -211,6 +222,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn takes_the_profile_avatar_first() {
+        let xml = "<profile><avatarMedium><![CDATA[https://a/me.jpg]]></avatarMedium>\
+                   <group><avatarMedium><![CDATA[https://a/group.jpg]]></avatarMedium></group></profile>";
+        assert_eq!(parse_avatar(xml), Some("https://a/me.jpg"));
+        assert_eq!(parse_avatar("<response><error>none</error></response>"), None);
+    }
 
     #[test]
     fn reads_the_size_as_number_or_text() {

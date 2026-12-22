@@ -24,8 +24,6 @@ const WALLPAPER_ENGINE: u32 = 431960;
 const IDLE: Duration = Duration::from_secs(45);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const PROFILE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Side of Steam's medium avatar.
-const AVATAR: u32 = 64;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Request {
@@ -44,7 +42,7 @@ pub enum Request {
 pub enum Reply {
     /// Each item with the address of its preview image.
     Found { items: Vec<(WorkshopItem, Option<String>)>, total: usize },
-    Creator { name: String, avatar: Option<Vec<u8>> },
+    Creator { name: String },
     Failed(String),
 }
 
@@ -263,32 +261,18 @@ fn query(
 fn creator(client: &Client, id: u64) -> Reply {
     let friends = client.friends();
     let id = SteamId::from_raw(id);
-    // True when Steam has to fetch the profile first.
-    let fetching = friends.request_user_information(id, false);
+    friends.request_user_information(id, true);
     let person = friends.get_friend(id);
     let asked = Instant::now();
-    loop {
+    while asked.elapsed() < PROFILE_TIMEOUT {
         client.run_callbacks();
         let name = person.name();
-        let known = !name.is_empty() && name != "[unknown]";
-        let avatar = person.medium_avatar();
-        if known && (!fetching || avatar.is_some()) {
-            return Reply::Creator { name, avatar };
-        }
-        if asked.elapsed() > PROFILE_TIMEOUT {
-            return if known {
-                Reply::Creator { name, avatar }
-            } else {
-                Reply::Failed("Steam has no public profile for this author".into())
-            };
+        if !name.is_empty() && name != "[unknown]" {
+            return Reply::Creator { name };
         }
         thread::sleep(Duration::from_millis(50));
     }
-}
-
-/// Saves the raw RGBA pixels of an avatar as a PNG.
-pub fn save_avatar(pixels: Vec<u8>, path: &std::path::Path) -> bool {
-    image::RgbaImage::from_raw(AVATAR, AVATAR, pixels).is_some_and(|image| image.save(path).is_ok())
+    Reply::Failed("Steam has no public profile for this author".into())
 }
 
 #[cfg(test)]
