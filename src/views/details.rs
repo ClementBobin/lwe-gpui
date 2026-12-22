@@ -589,7 +589,8 @@ impl Shell {
                             },
                         );
                         row_with(div().child(label), control)
-                    });
+                    })
+                    .collect::<Vec<_>>();
                 let hex = self.property_input(property, key, "#rrggbb", window, cx);
                 Some(panel.child(presets).children(channels).child(hex))
             }
