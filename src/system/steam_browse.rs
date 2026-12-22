@@ -15,11 +15,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use steamworks::{AppIDs, AppId, Client, SteamId, UGCQueryType, UGCStatisticType, UGCType};
 
-use crate::types::{QUERY_TEXT_SEARCH, Rating, WorkshopItem};
+use crate::library::APP_ID;
+use crate::types::{QueryKind, Rating, WorkshopItem};
 
 pub const BROWSE: &str = "browse";
 const PREFIX: &str = "lwe-steam reply ";
-const WALLPAPER_ENGINE: u32 = 431960;
 /// Close the helper after this long without a request.
 const IDLE: Duration = Duration::from_secs(45);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
@@ -28,8 +28,7 @@ const PROFILE_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Request {
     Query {
-        /// Steam's `EUGCQuery` value.
-        query_type: u32,
+        query_type: QueryKind,
         text: String,
         tags: Vec<String>,
         trend_days: Option<u32>,
@@ -134,10 +133,10 @@ fn serve(messages: mpsc::Receiver<Message>) {
                 }
                 let reply = helper.as_mut().and_then(|helper| helper.exchange(&request));
                 // After a failure, the next request starts afresh (Steam may be running by then).
-                if matches!(reply, None | Some(Reply::Failed(_))) {
-                    if let Some(helper) = helper.take() {
-                        helper.stop();
-                    }
+                if matches!(reply, None | Some(Reply::Failed(_)))
+                    && let Some(helper) = helper.take()
+                {
+                    helper.stop();
                 }
                 let _ = answer.send(reply.unwrap_or_else(|| Reply::Failed("The Steam helper stopped".into())));
             }
@@ -165,7 +164,7 @@ fn say(reply: &Reply) {
 
 /// The helper's side: answers requests until stdin closes.
 pub fn helper() {
-    let client = match Client::init_app(AppId(WALLPAPER_ENGINE)) {
+    let client = match Client::init_app(AppId(APP_ID)) {
         Ok(client) => client,
         Err(error) => {
             let error = error.to_string().replace('\n', " ");
@@ -187,20 +186,20 @@ pub fn helper() {
     }
 }
 
-fn kind_of(query_type: u32) -> UGCQueryType {
+fn kind_of(query_type: QueryKind) -> UGCQueryType {
     match query_type {
-        0 => UGCQueryType::RankedByVote,
-        1 => UGCQueryType::RankedByPublicationDate,
-        3 => UGCQueryType::RankedByTrend,
-        9 => UGCQueryType::RankedByTotalUniqueSubscriptions,
-        QUERY_TEXT_SEARCH => UGCQueryType::RankedByTextSearch,
-        _ => UGCQueryType::RankedByLastUpdatedDate,
+        QueryKind::Popular => UGCQueryType::RankedByVote,
+        QueryKind::Newest => UGCQueryType::RankedByPublicationDate,
+        QueryKind::Trend => UGCQueryType::RankedByTrend,
+        QueryKind::Subscribed => UGCQueryType::RankedByTotalUniqueSubscriptions,
+        QueryKind::Updated => UGCQueryType::RankedByLastUpdatedDate,
+        QueryKind::TextSearch => UGCQueryType::RankedByTextSearch,
     }
 }
 
 fn query(
     client: &Client,
-    query_type: u32,
+    query_type: QueryKind,
     text: &str,
     tags: &[String],
     trend_days: Option<u32>,
@@ -208,7 +207,7 @@ fn query(
 ) -> Result<Reply, String> {
     let mut query = client
         .ugc()
-        .query_all(kind_of(query_type), UGCType::Items, AppIDs::ConsumerAppId(AppId(WALLPAPER_ENGINE)), page.max(1))
+        .query_all(kind_of(query_type), UGCType::Items, AppIDs::ConsumerAppId(AppId(APP_ID)), page.max(1))
         .map_err(|error| error.to_string())?
         .set_match_any_tag(false);
     for tag in tags {
@@ -282,7 +281,7 @@ mod tests {
     #[test]
     fn requests_fit_on_one_line() {
         let request = Request::Query {
-            query_type: 12,
+            query_type: QueryKind::TextSearch,
             text: "two\nlines".into(),
             tags: vec!["Anime".into()],
             trend_days: None,

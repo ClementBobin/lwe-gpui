@@ -14,12 +14,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::library::APP_ID;
 use async_channel::Sender;
 use steamworks::{AppId, Client, ItemState, PublishedFileId};
 
 pub const FLAG: &str = "--steam-helper";
 const PREFIX: &str = "lwe-steam ";
-const WALLPAPER_ENGINE: u32 = 431960;
 /// Requests waiting for Steam's answer at the same time.
 const IN_FLIGHT: usize = 8;
 const POLL: Duration = Duration::from_millis(50);
@@ -130,7 +130,7 @@ pub fn run_helper_if_asked() -> bool {
 }
 
 fn helper(action: Action, ids: Vec<String>) {
-    let client = match Client::init_app(AppId(WALLPAPER_ENGINE)) {
+    let client = match Client::init_app(AppId(APP_ID)) {
         Ok(client) => client,
         Err(error) => {
             let error = error.to_string().replace('\n', " ");

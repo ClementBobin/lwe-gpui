@@ -87,7 +87,8 @@ The details panel has a **Properties** block with what the wallpaper's author ma
 sliders and drop-down lists. They are read from `general.properties` in the wallpaper's `project.json`,
 and a changed one is saved with the other per-wallpaper overrides in `overrides.json` and passed to
 the renderer as `--set-property name=value` (`1`/`0` for switches). A value equal to the author's
-default is not stored. Colors, text and texture properties are listed as not editable yet.
+default is not stored. Colors (presets, RGB sliders or hex), text, file and folder
+properties can be edited too, and properties hidden by the author's conditions are not shown.
 
 ## LED hardware
 

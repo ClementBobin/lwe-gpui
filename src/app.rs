@@ -55,7 +55,7 @@ pub struct Shell {
     pub(crate) unsubscribe_armed: Option<Vec<String>>,
     /// The subscribe or unsubscribe request waiting for Steam's answers.
     pub(crate) steam_job: Option<SteamJob>,
-    /// What the last Steam request did.
+    /// What the last Steam action did.
     pub(crate) steam_note: String,
     /// Unsubscribed wallpapers whose files Steam may not have removed yet; left out of the library.
     pub(crate) unsubscribed: BTreeSet<String>,
@@ -810,7 +810,7 @@ impl Shell {
             return;
         }
         self.workshop.downloading = Some(id.clone());
-        self.workshop.notice = None;
+        self.steam_note.clear();
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -820,13 +820,13 @@ impl Shell {
                 .await;
             let _ = this.update(cx, |shell, cx| {
                 shell.workshop.downloading = None;
-                shell.workshop.notice = Some(match result {
+                shell.steam_note = match result {
                     Ok(()) => {
                         shell.refresh_library();
                         "Downloaded. It is now in Installed.".to_string()
                     }
                     Err(error) => error,
-                });
+                };
                 cx.notify();
             });
         })

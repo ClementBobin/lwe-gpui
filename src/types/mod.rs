@@ -33,6 +33,6 @@ pub(crate) use span::jobs as span_jobs;
 pub use settings::{GridSize, Scaling, Settings, ThemeMode, parse_size};
 pub use wallpaper::{Wallpaper, WallpaperMeta};
 pub use workshop::{Creator, Rating,
-    DEFAULT_FAVORITES, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, PAGE_SIZE, QUERY_TEXT_SEARCH, QUERY_TREND, SectionState,
+    DEFAULT_FAVORITES, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, PAGE_SIZE, QueryKind, SectionState,
     TREND_DAYS, WorkshopItem, WorkshopMode, WorkshopSort, WorkshopState, find_section,
 };

@@ -160,7 +160,6 @@ impl Shell {
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.workshop.selected = Some(chosen.clone());
-                this.workshop.notice = None;
                 this.unsubscribe_armed = None;
                 this.steam_note.clear();
                 this.load_creator(chosen.creator.clone(), cx);
@@ -424,10 +423,10 @@ impl Shell {
             .border_color(rgb(theme::line()))
             .tooltip(tooltip("Open in Steam"))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.workshop.notice = Some(match workshop::open_in_steam(&open_id) {
+                this.steam_note = match workshop::open_in_steam(&open_id) {
                     Ok(()) => "Opened in Steam.".to_string(),
                     Err(error) => error,
-                });
+                };
                 cx.notify();
             }));
         let action = match installed_at {
@@ -483,9 +482,6 @@ impl Shell {
                     .child(title)
                     .child(action)
                     .children(self.steam_line())
-                    .children(self.workshop.notice.clone().map(|notice| {
-                        div().text_xs().text_color(rgb(theme::muted())).child(notice)
-                    }))
                     .child(div().h(px(1.)).w_full().flex_none().bg(rgb(theme::line())))
                     .child(facts)
                     .children(tag_chips(item.tags.clone()))
@@ -522,7 +518,7 @@ impl Shell {
             .tooltip(tooltip("Open the creator's profile in Steam"))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if let Err(error) = workshop::open_profile(&id) {
-                    this.workshop.notice = Some(error);
+                    this.steam_note = error;
                     cx.notify();
                 }
             }))

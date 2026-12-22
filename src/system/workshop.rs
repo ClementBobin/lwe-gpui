@@ -15,12 +15,11 @@ use ureq::Agent;
 
 use crate::{
     config,
-    library::WORKSHOP,
+    library::{APP_ID, WORKSHOP},
     system::steam_browse::{self, Reply, Request},
-    types::{Creator, Filters, QUERY_TEXT_SEARCH, QUERY_TREND, WorkshopItem},
+    types::{Creator, Filters, QueryKind, WorkshopItem},
 };
 
-const WALLPAPER_ENGINE: &str = "431960";
 /// Gives an item's size without a key.
 const DETAILS_URL: &str = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
 
@@ -35,8 +34,8 @@ fn plain(text: &str) -> bool {
 
 /// One request to the Workshop.
 pub struct Query {
-    /// Steam's `EPublishedFileQueryType`.
-    pub query_type: u32,
+    /// Ranking of the results.
+    pub query_type: QueryKind,
     /// Words to search for. Anything here makes it a text search, whatever `query_type` says.
     pub text: String,
     /// Tags every item must have.
@@ -59,7 +58,7 @@ pub struct Found {
 /// `filters` goes to Steam as required tags where it can, and is applied again to what comes back.
 pub fn search(query: &Query, filters: &Filters) -> Result<Found, String> {
     let text = query.text.trim();
-    let query_type = if text.is_empty() { query.query_type } else { QUERY_TEXT_SEARCH };
+    let query_type = if text.is_empty() { query.query_type } else { QueryKind::TextSearch };
     // The query's own tags, then the ones the filter menu can ask of the server.
     let mut tags: Vec<String> = query.tags.clone();
     for tag in filters.server_tags() {
@@ -71,7 +70,7 @@ pub fn search(query: &Query, filters: &Filters) -> Result<Found, String> {
         query_type,
         text: text.to_string(),
         tags,
-        trend_days: query.trend_days.filter(|_| query_type == QUERY_TREND),
+        trend_days: query.trend_days.filter(|_| query_type == QueryKind::Trend),
         page: query.page.max(1) as u32,
     });
     let (items, total) = match reply {
@@ -203,7 +202,7 @@ pub fn steamcmd_download(user: &str, id: &str) -> Result<(), String> {
     let status = Command::new("steamcmd")
         .arg("+force_install_dir")
         .arg(&dir)
-        .args(["+login", user, "+workshop_download_item", WALLPAPER_ENGINE, id, "+quit"])
+        .args(["+login", user, "+workshop_download_item", &APP_ID.to_string(), id, "+quit"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .status()

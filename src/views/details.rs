@@ -365,25 +365,6 @@ impl Shell {
             if self.menu == Some(DetailsMenu::Property(i)) {
                 body = body.children(self.property_editor(property, key, current, window, cx));
             }
-            if let (Kind::Combo { options, .. }, true) = (&property.kind, self.menu == Some(DetailsMenu::Property(i))) {
-                let chosen = current.properties.get(&property.key).cloned().unwrap_or_else(|| property.default_text());
-                body = body.child(
-                    div().flex().flex_col().p_1().rounded_lg().bg(rgb(theme::bg())).border_1().border_color(rgb(theme::line())).children(
-                        options.iter().enumerate().map(|(j, (label, value))| {
-                            let (wallpaper, name, value_to_set, default) =
-                                (key.to_string(), property.key.clone(), value.clone(), property.default_text());
-                            option(("property-option", j), *value == chosen, div().child(label.clone())).on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.set_property(&wallpaper, &name, value_to_set.clone(), &default);
-                                    this.menu = None;
-                                    this.commit_playback();
-                                    cx.notify();
-                                },
-                            ))
-                        }),
-                    ),
-                );
-            }
         }
         let reset = (!current.properties.is_empty()).then(|| {
             let key = key.to_string();

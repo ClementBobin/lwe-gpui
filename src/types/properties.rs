@@ -278,7 +278,7 @@ mod tests {
         let found = parse(&project());
         let keys: Vec<&str> = found.items.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(keys, ["schemecolor", "style", "bloom", "speed"]);
-        assert_eq!(found.items[1].label, "Scheme color");
+        assert_eq!(found.items[0].label, "Scheme color");
         assert_eq!(found.items[2].kind, Kind::Bool { default: true });
         assert_eq!(found.items[1].default_text(), "2");
         assert_eq!(found.items[3].kind, Kind::Slider { min: 0., max: 2., step: 0.25, default: 1. });

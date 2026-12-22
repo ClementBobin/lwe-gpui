@@ -90,22 +90,27 @@ impl WorkshopSort {
         }
     }
 
-    /// Steam's `EUGCQuery` value.
-    pub fn query_type(self) -> u32 {
+    pub fn query_type(self) -> QueryKind {
         match self {
-            WorkshopSort::Popular => 0,
-            WorkshopSort::Newest => 1,
-            WorkshopSort::Trending => 3,
-            WorkshopSort::Subscribed => 9,
-            WorkshopSort::Updated => 21,
+            WorkshopSort::Popular => QueryKind::Popular,
+            WorkshopSort::Newest => QueryKind::Newest,
+            WorkshopSort::Trending => QueryKind::Trend,
+            WorkshopSort::Subscribed => QueryKind::Subscribed,
+            WorkshopSort::Updated => QueryKind::Updated,
         }
     }
 }
 
-/// Steam's `EUGCQuery` values used by the Discover sections and searches.
-pub const QUERY_NEWEST: u32 = 1;
-pub const QUERY_TREND: u32 = 3;
-pub const QUERY_TEXT_SEARCH: u32 = 12;
+/// How a Workshop query is ranked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum QueryKind {
+    Popular,
+    Newest,
+    Trend,
+    Subscribed,
+    Updated,
+    TextSearch,
+}
 
 /// Window of days that trend-based queries look at.
 pub const TREND_DAYS: u32 = 30;
@@ -120,20 +125,20 @@ pub const MAX_RESULTS: usize = 50_000;
 pub struct DiscoverSection {
     pub id: &'static str,
     pub title: &'static str,
-    pub query_type: u32,
+    pub query_type: QueryKind,
     /// Steam tags the items must have.
     pub tags: &'static [&'static str],
     pub trend_days: Option<u32>,
 }
 
 const fn curated(id: &'static str, title: &'static str, tag: &'static [&'static str]) -> DiscoverSection {
-    DiscoverSection { id, title, query_type: QUERY_TREND, tags: tag, trend_days: Some(TREND_DAYS) }
+    DiscoverSection { id, title, query_type: QueryKind::Trend, tags: tag, trend_days: Some(TREND_DAYS) }
 }
 
 /// The Discover sections in their default order: the two pinned ones, then the curated tags.
 pub const DISCOVER_SECTIONS: [DiscoverSection; 17] = [
-    DiscoverSection { id: "trending", title: "Trending", query_type: QUERY_TREND, tags: &[], trend_days: Some(TREND_DAYS) },
-    DiscoverSection { id: "new", title: "New", query_type: QUERY_NEWEST, tags: &[], trend_days: None },
+    DiscoverSection { id: "trending", title: "Trending", query_type: QueryKind::Trend, tags: &[], trend_days: Some(TREND_DAYS) },
+    DiscoverSection { id: "new", title: "New", query_type: QueryKind::Newest, tags: &[], trend_days: None },
     curated("anime", "Anime", &["Anime"]),
     curated("nature", "Nature", &["Nature"]),
     curated("cyberpunk", "Cyberpunk", &["Cyberpunk"]),
@@ -201,7 +206,6 @@ pub struct WorkshopState {
     pub discover_request: u64,
     /// Id being downloaded with steamcmd.
     pub downloading: Option<String>,
-    pub notice: Option<String>,
 }
 
 impl Default for WorkshopState {
@@ -227,7 +231,6 @@ impl Default for WorkshopState {
             request: 0,
             discover_request: 0,
             downloading: None,
-            notice: None,
         }
     }
 }
