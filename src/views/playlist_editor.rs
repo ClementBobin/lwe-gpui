@@ -120,6 +120,19 @@ impl Shell {
             },
         ));
 
+        let videos = div().flex().gap_1().children([("Let videos finish", true), ("Switch on time", false)].iter().enumerate().map(
+            |(i, &(label, wait))| {
+                button(("video-wait", i), label, playlist.wait_for_video == wait).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        if let Some(draft) = this.draft.as_mut() {
+                            draft.playlist.wait_for_video = wait;
+                        }
+                        cx.notify();
+                    },
+                ))
+            },
+        ));
+
         let width = f32::from(window.viewport_size().width) - theme::SIDEBAR_WIDTH - 2. * theme::GAP;
         let columns = (((width + PICK_GAP) / (PICK + PICK_GAP)) as usize).max(1);
         let rows = self.library.len().div_ceil(columns);
@@ -170,7 +183,8 @@ impl Shell {
                     .gap_4()
                     .child(field("Name", div().child(self.name_field(&playlist.name, window, cx))))
                     .child(field("Change every", intervals))
-                    .child(field("Order", orders)),
+                    .child(field("Order", orders))
+                    .child(field("When a video is playing", videos)),
             )
             .child(div().text_color(rgb(if error.is_some() { theme::red_text() } else { theme::muted() })).child(
                 error.map_or_else(

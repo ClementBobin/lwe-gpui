@@ -47,6 +47,28 @@ fn resolution(dir: &Path) -> Option<(u32, u32)> {
     imagesize::size(image).ok().map(|size| (size.width as u32, size.height as u32))
 }
 
+/// Length in seconds of the video of a video wallpaper (through `ffprobe`): the file named in
+/// `project.json`, else the first video in the folder. `None` when there is no video or no
+/// `ffprobe`.
+pub fn video_seconds(dir: &Path) -> Option<f64> {
+    let named = fs::read_to_string(dir.join("project.json"))
+        .ok()
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+        .and_then(|project| project["file"].as_str().map(|file| dir.join(file)));
+    let video = named.filter(|path| path.is_file()).or_else(|| {
+        fs::read_dir(dir).ok()?.filter_map(Result::ok).map(|entry| entry.path()).find(|path| {
+            path.extension().is_some_and(|e| ["mp4", "webm", "avi", "mkv"].contains(&e.to_string_lossy().to_lowercase().as_str()))
+        })
+    })?;
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .arg(video)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok().filter(|&seconds: &f64| seconds > 0.)
+}
+
 /// Unix time a wallpaper folder last changed: its newest of the folder itself and project.json.
 pub fn modified(dir: &Path) -> u64 {
     let of = |path: &Path| unix(fs::metadata(path).and_then(|meta| meta.modified())).unwrap_or(0);

@@ -29,7 +29,7 @@ use crate::{
         hidden,
         properties::{self, Properties},
         startup::{LastApplied, Pick, StartupMode, parse_pick},
-        needs_test, Command, Compat, CompatRecord, DISCOVER_LIMIT, DISCOVER_SECTIONS, Display, DisplayGroup, Filters,
+        needs_test, switch_due, Command, Compat, CompatRecord, DISCOVER_LIMIT, DISCOVER_SECTIONS, Display, DisplayGroup, Filters,
         LibrarySort, PAGE_SIZE, Page, Playlist, PlaylistDraft, Running, SectionState, Settings, TREND_DAYS, ThemeMode,
         Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopMode, WorkshopSort, WorkshopState, find_section,
     },
@@ -103,6 +103,8 @@ pub struct Shell {
     pub(crate) playlists: Vec<Playlist>,
     pub(crate) draft: Option<PlaylistDraft>,
     pub(crate) running: Option<Running>,
+    /// Length of video wallpapers in seconds, by key (`None`: unknown).
+    video_seconds: HashMap<String, Option<f64>>,
     /// Wallpapers played before the current one in this playlist run, for Previous.
     pub(crate) history: Vec<usize>,
     /// Keys of the hidden wallpapers (`hidden.json`).
@@ -286,6 +288,7 @@ impl Shell {
             playlists: config::load("playlists.json"),
             draft: None,
             running: None,
+            video_seconds: HashMap::new(),
             history: Vec::new(),
             hidden: config::load("hidden.json"),
             view_hidden: false,
@@ -1373,6 +1376,16 @@ impl Shell {
         }
     }
 
+    /// Length of the video wallpaper that is playing now (read once with ffprobe, then kept).
+    fn playing_video_seconds(&mut self) -> Option<f64> {
+        let wallpaper = self.library.get(self.active?)?;
+        if wallpaper.kind != "video" {
+            return None;
+        }
+        let (key, dir) = (wallpaper.key(), wallpaper.dir.clone()?);
+        *self.video_seconds.entry(key).or_insert_with(|| meta::video_seconds(&dir))
+    }
+
     /// Called once a second: updates the tray and moves on when the interval is over.
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.sync_tray();
@@ -1386,7 +1399,14 @@ impl Shell {
         }
         let Some(run) = self.running else { return };
         let Some(playlist) = self.playlists.get(run.playlist) else { return };
-        if run.since.elapsed().as_secs() < u64::from(playlist.interval_secs) {
+        let (interval, wait) = (playlist.interval_secs, playlist.wait_for_video);
+        let elapsed = run.since.elapsed().as_secs_f64();
+        if elapsed < f64::from(interval) {
+            return;
+        }
+        // The timer is up. A video that is playing finishes its loop first.
+        let video = if wait { self.playing_video_seconds() } else { None };
+        if !switch_due(elapsed, interval, video) {
             return;
         }
         self.step_playlist(Step::Next);

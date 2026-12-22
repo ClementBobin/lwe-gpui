@@ -27,6 +27,7 @@ pub use filter::{
     normalize,
 };
 pub use page::Page;
+pub use playlist::switch_due;
 pub use playlist::{Playlist, PlaylistDraft, Running};
 pub use span::{DisplayGroup, Job as SpanJob};
 pub(crate) use span::jobs as span_jobs;
