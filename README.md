@@ -53,9 +53,9 @@ On a distro other than NixOS, the GPU driver may not be found from the Nix shell
 
 ## Stretching across monitors
 
-Wallpaper > Apply menu > **Stretch across all** runs one `linux-wallpaperengine --screen-span A,B,...`
+Displays > Apply to displays > **Stretch across all** runs one `linux-wallpaperengine --screen-span A,B,...`
 process, so a single wallpaper covers several monitors. On the Displays page you can save a **display
-group** (two or more monitors); every group then has its own "Stretch: ..." entry in the Apply menu.
+group** (two or more monitors); every group then has its own "Stretch: ..." button in Apply to displays.
 Applying something else to one monitor of a stretched wallpaper ends the stretch for it, and Stop on
 one of them stops all of them. The span uses the scaling of its first monitor. The renderer needs
 `xdg-output` for this, so it works on Wayland only. Playlists are not stretched.
@@ -132,3 +132,7 @@ panels have one; GNOME needs the AppIndicator extension. Without one, closing th
 ### Wallpapers you play are checked too
 
 While a wallpaper plays, the app reads what the renderer prints. Errors set or worsen its compatibility result at once. A wallpaper that has run for 30 seconds without printing any error, and has no result yet, is marked **Perfect** (not while paused). A result you set by hand is never changed, and results only get worse this way: use **Rescan all** to test again.
+
+## Apply and the Displays page
+
+The **Apply** button of a wallpaper or playlist only applies to the current monitor (the one picked on the Displays page). The other ways are in **Displays → Apply to displays**: only one chosen monitor, clone to all displays, stretch across all, stretch across a saved group, and "Start with this at launch". It applies the wallpaper selected on the Installed page, or a playlist you pick there.

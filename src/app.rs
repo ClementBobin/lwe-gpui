@@ -87,6 +87,8 @@ pub struct Shell {
     pub(crate) displays_real: bool,
     /// Monitor that Apply targets.
     pub(crate) target: usize,
+    /// Displays page: the playlist chosen to apply instead of the selected wallpaper.
+    pub(crate) displays_playlist: Option<usize>,
     pub(crate) playlists: Vec<Playlist>,
     pub(crate) draft: Option<PlaylistDraft>,
     pub(crate) running: Option<Running>,
@@ -174,8 +176,6 @@ pub enum Screens {
 pub enum Popup {
     Filters,
     Sort,
-    /// The monitor list behind the chevron of an Apply button.
-    Apply(ApplyTarget),
     /// A drop-down of the Settings page.
     Setting(SettingMenu),
     /// The Edit / Delete menu behind the three dots of a playlist.
@@ -256,6 +256,7 @@ impl Shell {
             displays,
             displays_real,
             target: 0,
+            displays_playlist: None,
             playlists: config::load("playlists.json"),
             draft: None,
             running: None,
