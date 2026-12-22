@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, Stateful, Window, div, hsla, point,
-    prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, Stateful, Window, div, hsla,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -11,7 +11,11 @@ use crate::{
         AgeRating, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, FilterGroup, KINDS, SectionState,
         WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopItem, WorkshopMode, WorkshopSort, kind_label, normalize,
     },
-    ui::{button, close_button, edit_text, fact, heading, icon, picture, text_field},
+    ui::{
+        button, close_button, edit_text, fact_icon, heading, icon, icon_button, picture, primary_button, tag_chips,
+        text_field,
+        tooltip,
+    },
     views::filters::{FilterOption, FilterSection},
 };
 
@@ -91,22 +95,30 @@ impl Shell {
             .size(px(theme::CELL))
             .flex_none()
             .relative()
-            .rounded_lg()
+            .rounded_xl()
             .overflow_hidden()
             .border_2()
-            .border_color(rgb(if selected { theme::fg() } else { theme::bg() }))
+            .border_color(if selected { rgb(theme::fg()).into() } else { hsla(0., 0., 0., 0.) })
             .cursor_pointer()
             .child(picture(item.preview.as_deref(), unique, self.settings.animate_previews))
+            // The title sits on a fade to black, so it stays readable on any preview and in
+            // both themes (hence the fixed white text).
             .child(
                 div()
                     .absolute()
                     .bottom_0()
                     .left_0()
                     .w_full()
-                    .px_2()
-                    .py_1()
-                    .bg(hsla(0., 0., 0., 0.65))
+                    .px_3()
+                    .pt_8()
+                    .pb_2()
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(hsla(0., 0., 0., 0.), 0.),
+                        linear_color_stop(hsla(0., 0., 0., 0.85), 1.),
+                    ))
                     .text_sm()
+                    .text_color(rgb(0xffffff))
                     .font_weight(FontWeight::BOLD)
                     .truncate()
                     .child(item.title.clone()),
@@ -322,33 +334,74 @@ impl Shell {
     }
 
     fn workshop_details(&self, item: WorkshopItem, cx: &mut Context<Self>) -> Stateful<Div> {
-        let installed = self.library.iter().any(|w| w.key() == item.id);
+        let installed_at = self.library.iter().position(|w| w.key() == item.id);
         let downloading = self.workshop.downloading.as_deref() == Some(item.id.as_str());
         let description: String = item.description.chars().take(300).collect();
+        let animate = self.settings.animate_previews;
 
-        // Once downloaded, the wallpaper can be applied from here, to one monitor or all.
-        let installed_at = self.library.iter().position(|w| w.key() == item.id);
-        let apply = installed_at.map(|library_index| self.apply_button(ApplyTarget::Wallpaper(library_index), cx));
+        let cover = div()
+            .h(px(theme::DETAILS_WIDTH - 32.))
+            .flex_none()
+            .rounded_xl()
+            .overflow_hidden()
+            .child(picture(item.preview.as_deref(), 0, animate));
 
+        let title = div()
+            .flex()
+            .flex_col()
+            .child(div().text_lg().font_weight(FontWeight::BOLD).child(item.title.clone()))
+            .children((!item.creator.is_empty()).then(|| {
+                div().truncate().text_color(rgb(theme::muted())).child(format!("by {}", item.creator))
+            }));
+
+        // Once downloaded the wallpaper can be applied from here (to one monitor or all).
+        // Before that: one Download button, and a way to get it through Steam instead.
+        let steamcmd = !self.settings.steam_user.is_empty();
+        let download_id = item.id.clone();
+        let download = primary_button(
+            "workshop-download",
+            Some("download"),
+            if downloading { "Downloading..." } else { "Download" },
+        )
+        .flex_1()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if steamcmd {
+                this.download_workshop(download_id.clone(), cx);
+            } else {
+                this.workshop.notice = Some(match workshop::open_in_steam(&download_id) {
+                    Ok(()) => "Opened in Steam. Subscribe there, wait for the download, then press Refresh in Installed. \
+                               To download from here instead, set steam_user in the settings file."
+                        .to_string(),
+                    Err(error) => error,
+                });
+                cx.notify();
+            }
+        }));
         let open_id = item.id.clone();
-        let open = button("open-in-steam", if installed { "Installed" } else { "Open in Steam" }, !installed)
-            .justify_center()
+        let open_in_steam = icon_button("open-in-steam", "external-link")
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .tooltip(tooltip("Open in Steam"))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.workshop.notice = Some(match workshop::open_in_steam(&open_id) {
-                    Ok(()) => "Opened in Steam. Subscribe there, wait for the download, then press Refresh in Installed.".to_string(),
+                    Ok(()) => "Opened in Steam. Subscribe there, wait for the download, then press Refresh in Installed."
+                        .to_string(),
                     Err(error) => error,
                 });
                 cx.notify();
             }));
+        let action = match installed_at {
+            Some(library_index) => self.apply_button(ApplyTarget::Wallpaper(library_index), cx).into_any_element(),
+            None => div().flex().gap_1().child(download).child(open_in_steam).into_any_element(),
+        };
 
-        let download_id = item.id.clone();
-        let download = (!installed && !self.settings.steam_user.is_empty()).then(|| {
-            button("steamcmd-download", if downloading { "Downloading..." } else { "Download with steamcmd" }, false)
-                .justify_center()
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.download_workshop(download_id.clone(), cx);
-                }))
-        });
+        let facts = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(fact_icon("layers", "Type", item.kind().unwrap_or_else(|| "N/A".to_string())))
+            .child(fact_icon("monitor", "Resolution", item.resolution().unwrap_or("N/A").to_string()))
+            .child(fact_icon("users", "Subscribers", item.subscribers.to_string()));
 
         let close = close_button("close-workshop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.workshop.selected = None;
@@ -373,24 +426,20 @@ impl Shell {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap_4()
                     .p_4()
-                    .child(
-                        div()
-                            .h(px(theme::DETAILS_WIDTH - 32.))
-                            .flex_none()
-                            .rounded_lg()
-                            .overflow_hidden()
-                            .child(picture(item.preview.as_deref(), 0, self.settings.animate_previews)),
-                    )
-                    .child(div().text_lg().font_weight(FontWeight::BOLD).child(item.title.clone()))
-                    .children(apply)
-                    .child(open)
-                    .children(download)
-                    .children(self.workshop.notice.clone().map(|notice| div().text_color(rgb(theme::muted())).child(notice)))
-                    .child(fact("Subscribers", item.subscribers.to_string()))
-                    .child(fact("Tags", item.tags.join(", ")))
-                    .child(div().text_color(rgb(theme::muted())).child(description)),
+                    .child(cover)
+                    .child(title)
+                    .child(action)
+                    .children(self.workshop.notice.clone().map(|notice| {
+                        div().text_xs().text_color(rgb(theme::muted())).child(notice)
+                    }))
+                    .child(div().h(px(1.)).w_full().flex_none().bg(rgb(theme::line())))
+                    .child(facts)
+                    .children(tag_chips(item.tags.clone()))
+                    .children((!description.is_empty()).then(|| {
+                        div().text_xs().text_color(rgb(theme::muted())).child(description)
+                    })),
             )
             .child(close)
     }

@@ -121,6 +121,7 @@ pub fn search(key: &str, query: &Query, filters: &Filters) -> Result<Found, Stri
                 id: file["publishedfileid"].as_str()?.to_string(),
                 title: file["title"].as_str().unwrap_or("Untitled").to_string(),
                 description: file["short_description"].as_str().unwrap_or_default().to_string(),
+                creator: file["creator"].as_str().unwrap_or_default().to_string(),
                 tags: file["tags"]
                     .as_array()
                     .map(|tags| tags.iter().filter_map(|t| t["tag"].as_str()).map(str::to_string).collect())

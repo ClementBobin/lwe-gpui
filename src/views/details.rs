@@ -5,7 +5,7 @@ use crate::{
     system::meta::format_size,
     theme,
     types::{Compat, Scaling, WallpaperOverride},
-    ui::{artwork, close_button, fact_icon, icon, row, switch, tooltip},
+    ui::{artwork, close_button, fact_icon, icon, row, switch, tag_chips, tooltip},
 };
 
 /// A divider line between the blocks of the panel.
@@ -167,22 +167,8 @@ impl Shell {
         }
 
         // Tags as chips.
-        let tags: Vec<&str> = wallpaper.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
-        let tags_block = (!tags.is_empty()).then(|| {
-            div().flex().flex_col().gap_2().child(div().text_color(rgb(theme::muted())).child("Tags")).child(
-                div().flex().flex_wrap().gap_1().children(tags.into_iter().map(|tag| {
-                    div()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_full()
-                        .text_xs()
-                        .bg(rgb(theme::raised()))
-                        .border_1()
-                        .border_color(rgb(theme::line()))
-                        .child(tag.to_string())
-                })),
-            )
-        });
+        let tags_block =
+            tag_chips(wallpaper.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).collect());
 
         let compat_block = self.compat_block(&key, cx);
         let settings_block = self.wallpaper_settings(index, &key, &overrides, cx);

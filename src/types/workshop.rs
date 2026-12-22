@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use crate::types::Filters;
+use crate::types::{Filters, KINDS, WORKSHOP_RESOLUTIONS, kind_label, normalize};
 
 /// One wallpaper of the Steam Workshop.
 #[derive(Clone)]
@@ -9,10 +9,27 @@ pub struct WorkshopItem {
     pub id: String,
     pub title: String,
     pub description: String,
+    /// Steam id of the author. Steam's list does not include a display name.
+    pub creator: String,
     pub tags: Vec<String>,
     pub subscribers: u64,
     /// Downloaded copy of the preview image.
     pub preview: Option<PathBuf>,
+}
+
+impl WorkshopItem {
+    /// "Scene", "Video"... Steam stores the type as a tag.
+    pub fn kind(&self) -> Option<String> {
+        self.tags.iter().map(|tag| tag.to_lowercase()).find(|tag| KINDS.contains(&tag.as_str())).map(|tag| kind_label(&tag))
+    }
+
+    /// "1920 x 1080"... Steam stores the resolution as a tag too.
+    pub fn resolution(&self) -> Option<&str> {
+        self.tags
+            .iter()
+            .map(String::as_str)
+            .find(|tag| WORKSHOP_RESOLUTIONS.iter().any(|resolution| normalize(resolution) == normalize(tag)))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -188,5 +205,36 @@ impl WorkshopState {
     /// Pages of the Browse grid, never past what Steam will answer.
     pub fn total_pages(&self) -> usize {
         self.total.min(MAX_RESULTS).div_ceil(PAGE_SIZE).max(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(tags: &[&str]) -> WorkshopItem {
+        WorkshopItem {
+            id: "1".into(),
+            title: "t".into(),
+            description: String::new(),
+            creator: "76561198822470469".into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            subscribers: 0,
+            preview: None,
+        }
+    }
+
+    #[test]
+    fn type_and_resolution_come_from_the_tags() {
+        let item = item(&["Wallpaper", "Scene", "Nature", "Approved", "1920 x 1080", "Everyone"]);
+        assert_eq!(item.kind().as_deref(), Some("Scene"));
+        assert_eq!(item.resolution(), Some("1920 x 1080"));
+    }
+
+    #[test]
+    fn missing_tags_give_nothing() {
+        let item = item(&["Wallpaper", "Nature"]);
+        assert_eq!(item.kind(), None);
+        assert_eq!(item.resolution(), None);
     }
 }
