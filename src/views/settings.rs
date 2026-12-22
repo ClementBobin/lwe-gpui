@@ -494,15 +494,30 @@ impl Shell {
             }));
         let note = if self.settings.assets_dir.trim().is_empty() {
             "Leave empty: the renderer finds the assets of the Steam install by itself. Only fill this in when it reports \
-             \"Cannot find a valid assets folder\"."
+             \"Cannot find a valid assets folder\". You can drop the folder here from your file manager."
                 .to_string()
         } else {
             format!("Passed to the renderer as --assets-dir {}", self.settings.assets_arg().unwrap_or_default())
         };
+        // A folder dragged from the file manager (Dolphin...) fills the setting in and saves it.
         div()
             .flex()
             .flex_col()
             .gap_1()
+            .rounded_lg()
+            .border_1()
+            .border_color(gpui::hsla(0., 0., 0., 0.))
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.border_color(rgb(theme::accent())).bg(rgb(theme::accent_soft())))
+            .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| {
+                match Settings::assets_from_drop(dropped.paths()) {
+                    Some(folder) => {
+                        this.assets_draft = folder.to_string_lossy().into_owned();
+                        this.commit_assets();
+                    }
+                    None => this.status = "Drop a folder here".into(),
+                }
+                cx.notify();
+            }))
             .child(row_with(
                 div().child("Assets folder"),
                 div().flex().items_center().gap_2().child(field).child(save),

@@ -222,6 +222,17 @@ impl Settings {
         }
     }
 
+    /// The assets folder to take from something dropped on the setting (from a file manager).
+    /// A folder named like `assets` is taken as it is; a folder that holds one (the Wallpaper
+    /// Engine folder of Steam, or `steamapps/common/wallpaper_engine`) gives that `assets`
+    /// folder; a file gives the folder it is in, looked at the same way.
+    pub fn assets_from_drop(paths: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+        let first = paths.first()?;
+        let folder = if first.is_dir() { first.clone() } else { first.parent()?.to_path_buf() };
+        let inside = folder.join("assets");
+        if inside.is_dir() { Some(inside) } else { folder.is_dir().then_some(folder) }
+    }
+
     /// Command line options for linux-wallpaperengine. Check them with `--help`.
     ///
     /// `audio` holds the per-wallpaper overrides (audio, scaling, mouse, parallax); `screen` is the monitor it runs on. `silent` forces silence
@@ -282,6 +293,22 @@ mod tests {
         let found: Vec<&str> = args.windows(2).filter(|pair| pair[0] == "--set-property").map(|pair| pair[1].as_str()).collect();
         assert_eq!(found, ["bloom=1", "speed=0.5"]);
         assert!(!Settings::default().renderer_args(&WallpaperOverride::default(), false, "DP-1").contains(&"--set-property".to_string()));
+    }
+
+    #[test]
+    fn a_dropped_folder_gives_the_assets_folder() {
+        let root = std::env::temp_dir().join(format!("lwe-drop-{}", std::process::id()));
+        let engine = root.join("wallpaper_engine");
+        std::fs::create_dir_all(engine.join("assets")).unwrap();
+        std::fs::write(engine.join("file.txt"), "x").unwrap();
+        // The Wallpaper Engine folder holds `assets`: that one is used.
+        assert_eq!(Settings::assets_from_drop(&[engine.clone()]), Some(engine.join("assets")));
+        // `assets` itself has no assets inside: used as it is.
+        assert_eq!(Settings::assets_from_drop(&[engine.join("assets")]), Some(engine.join("assets")));
+        // A file stands for the folder it is in.
+        assert_eq!(Settings::assets_from_drop(&[engine.join("file.txt")]), Some(engine.join("assets")));
+        assert_eq!(Settings::assets_from_drop(&[]), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
