@@ -25,4 +25,7 @@ pub use page::Page;
 pub use playlist::{Playlist, PlaylistDraft, Running};
 pub use settings::{GridSize, Scaling, Settings, ThemeMode, parse_size};
 pub use wallpaper::{Wallpaper, WallpaperMeta};
-pub use workshop::{WorkshopItem, WorkshopSort, WorkshopState};
+pub use workshop::{
+    DEFAULT_FAVORITES, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, PAGE_SIZE, QUERY_TEXT_SEARCH, QUERY_TREND, SectionState,
+    TREND_DAYS, WorkshopItem, WorkshopMode, WorkshopSort, WorkshopState, find_section,
+};

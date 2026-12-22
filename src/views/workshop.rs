@@ -1,6 +1,6 @@
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, KeyDownEvent, Stateful, Window, div, hsla, prelude::*, px, rgb,
-    uniform_list,
+    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, Stateful, Window, div, hsla, point,
+    prelude::*, px, rgb,
 };
 
 use crate::{
@@ -8,11 +8,40 @@ use crate::{
     system::workshop,
     theme,
     types::{
-        AgeRating, FilterGroup, KINDS, WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopSort, kind_label, normalize,
+        AgeRating, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, FilterGroup, KINDS, SectionState,
+        WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopItem, WorkshopMode, WorkshopSort, kind_label, normalize,
     },
-    ui::{button, close_button, edit_text, fact, heading, picture, text_field},
+    ui::{button, close_button, edit_text, fact, heading, icon, picture, text_field},
     views::filters::{FilterOption, FilterSection},
 };
+
+/// Height of a section's title line.
+const HEAD_H: f32 = 44.;
+/// Space under a section.
+const SECTION_GAP: f32 = 12.;
+/// Height of the page list under the Browse grid.
+const PAGER_H: f32 = 64.;
+/// How far outside the window previews are still drawn, so they are ready when scrolled to.
+const MARGIN: f32 = 400.;
+
+/// Page numbers to show, with `None` for a gap: 1 2 3 ... 1000, or 1 ... 41 42 43 ... 1000.
+fn page_numbers(current: usize, last: usize) -> Vec<Option<usize>> {
+    let mut shown = std::collections::BTreeSet::from([1, last]);
+    shown.extend(current.saturating_sub(1).max(1)..=(current + 1).min(last));
+    if current <= 3 {
+        shown.extend(1..=3.min(last));
+    }
+    let mut out = Vec::new();
+    let mut before = 0;
+    for page in shown {
+        if before != 0 && page > before + 1 {
+            out.push(None);
+        }
+        out.push(Some(page));
+        before = page;
+    }
+    out
+}
 
 impl Shell {
     /// The categories of the Workshop filter menu: Steam's own tag lists.
@@ -53,11 +82,12 @@ impl Shell {
         ]
     }
 
-    fn workshop_card(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let item = &self.workshop.items[index];
-        let selected = self.workshop.selected == Some(index);
+    /// One preview card. `unique` keeps its element id different from every other card on the page.
+    fn workshop_card(&self, item: &WorkshopItem, unique: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let selected = self.workshop.selected.as_ref().is_some_and(|chosen| chosen.id == item.id);
+        let chosen = item.clone();
         div()
-            .id(("workshop-card", index))
+            .id(ElementId::NamedInteger("workshop-card".into(), unique as u64))
             .size(px(theme::CELL))
             .flex_none()
             .relative()
@@ -66,7 +96,7 @@ impl Shell {
             .border_2()
             .border_color(rgb(if selected { theme::fg() } else { theme::bg() }))
             .cursor_pointer()
-            .child(picture(item.preview.as_deref(), index, self.settings.animate_previews))
+            .child(picture(item.preview.as_deref(), unique, self.settings.animate_previews))
             .child(
                 div()
                     .absolute()
@@ -82,14 +112,216 @@ impl Shell {
                     .child(item.title.clone()),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.workshop.selected = Some(index);
+                this.workshop.selected = Some(chosen.clone());
                 this.workshop.notice = None;
                 cx.notify();
             }))
     }
 
-    fn workshop_details(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let item = self.workshop.items[index].clone();
+    /// Cards laid out in rows of `columns`. Each row has a fixed height, which is what lets the page
+    /// skip drawing the rows that are far out of view.
+    fn card_rows(&self, items: &[WorkshopItem], columns: usize, first: usize, cx: &mut Context<Self>) -> Vec<Div> {
+        items
+            .chunks(columns)
+            .enumerate()
+            .map(|(row, chunk)| {
+                let cards: Vec<_> = chunk
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| self.workshop_card(item, first + row * columns + i, cx))
+                    .collect();
+                div().flex().flex_none().gap(px(theme::GAP)).pb(px(theme::GAP)).h(px(theme::CELL + theme::GAP)).children(cards)
+            })
+            .collect()
+    }
+
+    /// A line of text that takes the place of a row of cards.
+    fn row_message(text: String, color: u32) -> Div {
+        div().h(px(theme::CELL + theme::GAP)).flex_none().text_color(rgb(color)).child(text)
+    }
+
+    /// One Discover section: its title, "See more", the star, and a couple of rows of previews.
+    fn discover_section(
+        &self,
+        section: &'static DiscoverSection,
+        number: usize,
+        state: Option<&SectionState>,
+        columns: usize,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = section.id;
+        let starred = self.settings.workshop_favorites.iter().any(|favorite| favorite == id);
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .h(px(HEAD_H))
+            .child(div().text_lg().font_weight(FontWeight::BOLD).child(section.title))
+            .child(
+                div()
+                    .id(("see-more", number))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(rgb(theme::muted()))
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(rgb(theme::fg())))
+                    .child("See more")
+                    .child(icon("arrow-down", 11., theme::muted()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_workshop_section(id, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id(("favorite", number))
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::raised())))
+                    .child(if starred {
+                        icon("star-filled", 15., theme::fg())
+                    } else {
+                        icon("star", 15., theme::muted())
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_workshop_favorite(id);
+                        cx.notify();
+                    })),
+            );
+
+        let items: &[WorkshopItem] = state.map_or(&[], |state| &state.items[..state.items.len().min(DISCOVER_LIMIT)]);
+        let rows: Vec<Div> = if !items.is_empty() {
+            self.card_rows(items, columns, number * 100, cx)
+        } else {
+            vec![match state {
+                Some(SectionState { error: Some(error), .. }) => Self::row_message(error.clone(), theme::red_text()),
+                Some(SectionState { loading: false, .. }) => Self::row_message("Nothing found".into(), theme::muted()),
+                _ => Self::row_message("Loading...".into(), theme::muted()),
+            }]
+        };
+        div().h(px(height)).flex_none().flex().flex_col().child(head).children(rows).into_any_element()
+    }
+
+    /// The Discover page as blocks of known height. Blocks far from the window are empty spacers.
+    fn discover_blocks(&self, columns: usize, top: f32, view: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // Starred sections first, each group in the default order.
+        let starred = |section: &&'static DiscoverSection| {
+            self.settings.workshop_favorites.iter().any(|favorite| favorite == section.id)
+        };
+        let ordered: Vec<&'static DiscoverSection> =
+            DISCOVER_SECTIONS.iter().filter(starred).chain(DISCOVER_SECTIONS.iter().filter(|s| !starred(s))).collect();
+
+        let mut blocks = Vec::new();
+        let mut y = 0.;
+        for (number, section) in ordered.into_iter().enumerate() {
+            let state = self.workshop.sections.get(section.id);
+            let shown = state.map_or(0, |state| state.items.len().min(DISCOVER_LIMIT));
+            let rows = if shown == 0 { 1 } else { shown.div_ceil(columns) };
+            let height = HEAD_H + rows as f32 * (theme::CELL + theme::GAP) + SECTION_GAP;
+            if y + height >= top - MARGIN && y <= top + view + MARGIN {
+                blocks.push(self.discover_section(section, number, state, columns, height, cx));
+            } else {
+                blocks.push(div().h(px(height)).flex_none().into_any_element());
+            }
+            y += height;
+        }
+        blocks
+    }
+
+    /// "Previous 1 2 3 ... 1000 Next".
+    fn pager(&self, cx: &mut Context<Self>) -> Div {
+        let current = self.workshop.page;
+        let last = self.workshop.total_pages();
+        let step = |id: &'static str, label: &'static str, target: usize, enabled: bool, before: bool, cx: &mut Context<Self>| {
+            let arrow = icon(if before { "chevron-left" } else { "chevron-right" }, 13., theme::muted());
+            let mut button = div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(28.))
+                .px_2()
+                .rounded_md()
+                .text_sm()
+                .text_color(rgb(theme::muted()))
+                .opacity(if enabled { 1. } else { 0.4 });
+            button = if before { button.child(arrow).child(label) } else { button.child(label).child(arrow) };
+            if enabled {
+                button = button
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::raised())))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.goto_workshop_page(target, cx)));
+            }
+            button
+        };
+        let numbers: Vec<AnyElement> = page_numbers(current, last)
+            .into_iter()
+            .map(|page| match page {
+                None => div().px_1().text_color(rgb(theme::muted())).child("...").into_any_element(),
+                Some(page) => div()
+                    .id(("page", page))
+                    .min_w(px(28.))
+                    .h(px(28.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .text_sm()
+                    .cursor_pointer()
+                    .bg(rgb(if page == current { theme::raised() } else { theme::bg() }))
+                    .hover(|style| style.bg(rgb(theme::raised())))
+                    .child(page.to_string())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.goto_workshop_page(page, cx)))
+                    .into_any_element(),
+            })
+            .collect();
+        div()
+            .h(px(PAGER_H))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .child(step("page-previous", "Previous", current.saturating_sub(1), current > 1, true, cx))
+            .children(numbers)
+            .child(step("page-next", "Next", current + 1, current < last, false, cx))
+    }
+
+    /// The Browse grid: rows of previews and the page list, again as blocks of known height.
+    fn browse_blocks(&self, columns: usize, top: f32, view: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let state = &self.workshop;
+        if state.items.is_empty() {
+            let text = match (&state.error, state.loading) {
+                (Some(error), _) => return vec![Self::row_message(error.clone(), theme::red_text()).into_any_element()],
+                (None, true) => "Loading...",
+                (None, false) => "Nothing found",
+            };
+            return vec![Self::row_message(text.into(), theme::muted()).into_any_element()];
+        }
+        let row_height = theme::CELL + theme::GAP;
+        let mut blocks = Vec::new();
+        let rows = self.card_rows(&state.items, columns, 0, cx);
+        // Rebuild only the rows near the window; the others become spacers.
+        for (row, content) in rows.into_iter().enumerate() {
+            let y = row as f32 * row_height;
+            if y + row_height >= top - MARGIN && y <= top + view + MARGIN {
+                blocks.push(content.into_any_element());
+            } else {
+                blocks.push(div().h(px(row_height)).flex_none().into_any_element());
+            }
+        }
+        blocks.push(self.pager(cx).into_any_element());
+        blocks
+    }
+
+    fn workshop_details(&self, item: WorkshopItem, cx: &mut Context<Self>) -> Stateful<Div> {
         let installed = self.library.iter().any(|w| w.key() == item.id);
         let downloading = self.workshop.downloading.as_deref() == Some(item.id.as_str());
         let description: String = item.description.chars().take(300).collect();
@@ -149,7 +381,7 @@ impl Shell {
                             .flex_none()
                             .rounded_lg()
                             .overflow_hidden()
-                            .child(picture(item.preview.as_deref(), index, self.settings.animate_previews)),
+                            .child(picture(item.preview.as_deref(), 0, self.settings.animate_previews)),
                     )
                     .child(div().text_lg().font_weight(FontWeight::BOLD).child(item.title.clone()))
                     .children(apply)
@@ -165,11 +397,12 @@ impl Shell {
 
     pub(crate) fn workshop_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let state = &self.workshop;
-        let details = state.selected.map(|index| self.workshop_details(index, cx));
+        let details = state.selected.clone().map(|item| self.workshop_details(item, cx));
         let panel = if details.is_some() { theme::DETAILS_WIDTH } else { 0. };
         let width = f32::from(window.viewport_size().width) - theme::SIDEBAR_WIDTH - panel - 2. * theme::GAP;
         let columns = (((width + theme::GAP) / (theme::CELL + theme::GAP)) as usize).max(1);
-        let rows = state.items.len().div_ceil(columns);
+        let view = f32::from(window.viewport_size().height);
+        let top = (-f32::from(self.workshop_scroll.offset().y)).max(0.);
 
         let search = text_field("workshop-search", &self.search_focus, &state.query, "Search the Workshop", 300., window)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -182,7 +415,7 @@ impl Shell {
                     this.schedule_search(true, cx);
                 }
             }));
-        let room = f32::from(window.viewport_size().height) - 170.;
+        let room = view - 170.;
         let filter = self.filter_menu(self.workshop_filter_sections(), room, cx);
         let sort = self.sort_menu(
             state.sort.label(),
@@ -192,16 +425,103 @@ impl Shell {
             None,
             |this, i, cx| {
                 this.workshop.sort = WorkshopSort::ALL[i];
-                this.fetch_workshop(cx);
+                // The Discover sections have their own order; the grid is what the sort changes.
+                this.workshop.items.clear();
+                if this.workshop.mode == WorkshopMode::Browse && this.workshop.open_section.is_none() {
+                    this.fetch_workshop(cx);
+                }
             },
             cx,
         );
 
-        let (message, color) = match (&state.error, state.loading) {
-            (Some(error), _) => (error.clone(), theme::red_text()),
-            (None, true) => ("Loading...".to_string(), theme::muted()),
-            (None, false) => (format!("{} wallpapers. Searches as you type.", state.items.len()), theme::muted()),
+        // Discover / Browse.
+        let mode_button = |id: &'static str, glyph: &'static str, mode: WorkshopMode, cx: &mut Context<Self>| {
+            let on = state.mode == mode;
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .cursor_pointer()
+                .bg(rgb(if on { theme::raised() } else { theme::bg() }))
+                .hover(|style| style.bg(rgb(theme::raised())))
+                .child(icon(glyph, 15., if on { theme::fg() } else { theme::muted() }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_workshop_mode(mode, cx)))
         };
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(mode_button("workshop-discover", "compass", WorkshopMode::Discover, cx))
+            .child(mode_button("workshop-browse", "grid-2x2", WorkshopMode::Browse, cx))
+            .child(search)
+            .child(filter)
+            .child(sort);
+
+        // "<- Trending" above a section opened with See more.
+        let section_title = state.open_section.and_then(crate::types::find_section).map(|section| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id("workshop-back")
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::raised())))
+                        .child(icon("arrow-left", 15., theme::fg()))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_workshop_section(cx))),
+                )
+                .child(div().text_lg().font_weight(FontWeight::BOLD).child(section.title))
+        });
+
+        let blocks = match state.mode {
+            WorkshopMode::Discover => match &state.error {
+                Some(error) if state.sections.is_empty() => {
+                    vec![Self::row_message(error.clone(), theme::red_text()).into_any_element()]
+                }
+                _ => self.discover_blocks(columns, top, view, cx),
+            },
+            WorkshopMode::Browse => self.browse_blocks(columns, top, view, cx),
+        };
+        let scroll_area = div()
+            .id("workshop-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.workshop_scroll)
+            .flex()
+            .flex_col()
+            .children(blocks);
+        let to_top = (top > 400.).then(|| {
+            div()
+                .id("workshop-to-top")
+                .absolute()
+                .bottom_4()
+                .right_4()
+                .size(px(34.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(rgb(theme::card()))
+                .border_1()
+                .border_color(rgb(theme::line()))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::raised())))
+                .child(icon("arrow-up", 15., theme::fg()))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.workshop_scroll.set_offset(point(px(0.), px(0.)));
+                    cx.notify();
+                }))
+        });
 
         div()
             .size_full()
@@ -219,30 +539,14 @@ impl Shell {
                             .flex()
                             .justify_between()
                             .items_center()
-                            .child(heading("Workshop", "Browse wallpapers from the Steam Workshop"))
+                            .child(heading("Workshop", "Browse wallpapers from Steam Workshop"))
                             .child(button("refresh-workshop", "Refresh", false).on_click(cx.listener(
                                 |this, _: &ClickEvent, _, cx| this.fetch_workshop(cx),
                             ))),
                     )
-                    .child(div().flex().items_center().gap_2().child(search).child(filter).child(sort))
-                    .child(div().text_color(rgb(color)).child(message))
-                    .child(
-                        uniform_list(
-                            "workshop-grid",
-                            rows,
-                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                                range
-                                    .map(|row| {
-                                        let end = ((row + 1) * columns).min(this.workshop.items.len());
-                                        let cards: Vec<_> =
-                                            (row * columns..end).map(|i| this.workshop_card(i, cx)).collect();
-                                        div().flex().gap(px(theme::GAP)).pb(px(theme::GAP)).children(cards)
-                                    })
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .flex_1(),
-                    ),
+                    .child(toolbar)
+                    .children(section_title)
+                    .child(div().relative().flex_1().min_h_0().child(scroll_area).children(to_top)),
             )
             .children(details)
     }

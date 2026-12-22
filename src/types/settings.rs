@@ -113,6 +113,8 @@ pub struct Settings {
     pub show_compat_dot: bool,
     /// Play animated (GIF) previews; off shows their first frame.
     pub animate_previews: bool,
+    /// Ids of the Discover sections shown first (the starred ones).
+    pub workshop_favorites: Vec<String>,
     /// Keep the app alive in the system tray when the window is closed.
     pub run_in_background: bool,
     /// Show a tray icon at all. Read when the app starts.
@@ -153,6 +155,7 @@ impl Default for Settings {
             show_status_bar: true,
             show_compat_dot: true,
             animate_previews: true,
+            workshop_favorites: crate::types::DEFAULT_FAVORITES.iter().map(|id| id.to_string()).collect(),
             run_in_background: true,
             tray_enabled: true,
             launch_on_startup: false,
