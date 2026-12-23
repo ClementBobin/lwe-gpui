@@ -107,6 +107,21 @@ pub fn colors(picture: &Picture, count: usize, layout: Layout, width: u32, heigh
         .collect()
 }
 
+/// Average color around the point (x, y), both from 0 to 1.
+pub fn at_point(picture: &Picture, x: f32, y: f32) -> [u8; 3] {
+    let (cx, cy) = ((x * COLUMNS as f32) as i32, (y * ROWS as f32) as i32);
+    let (mut sum, mut n) = ([0u32; 3], 0);
+    for row in (cy - 4).max(0)..(cy + 5).min(ROWS as i32) {
+        for column in (cx - 4).max(0)..(cx + 5).min(COLUMNS as i32) {
+            for (sum, value) in sum.iter_mut().zip(picture.at(column as u32, row as u32)) {
+                *sum += u32::from(value);
+            }
+            n += 1;
+        }
+    }
+    sum.map(|total| (total / n.max(1)) as u8)
+}
+
 /// Moves `shown` part of the way to `target`.
 pub fn smooth(shown: &mut Vec<[u8; 3]>, target: &[[u8; 3]]) {
     if shown.len() != target.len() {

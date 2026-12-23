@@ -34,6 +34,7 @@ struct State {
     names: Vec<(usize, String)>,
     shape: Option<Shape>,
     upside_down: bool,
+    transforms: Vec<(usize, wl_output::Transform)>,
     /// `Some(true)` once the frame is in the buffer, `Some(false)` when it failed.
     done: Option<bool>,
 }
@@ -61,6 +62,7 @@ pub struct Capture {
     manager: ZwlrScreencopyManagerV1,
     shm: wl_shm::WlShm,
     output: wl_output::WlOutput,
+    index: usize,
     buffer: Option<Buffer>,
 }
 
@@ -85,7 +87,7 @@ impl Capture {
         queue.roundtrip(&mut state).map_err(|error| failed(error.to_string()))?;
         let index = state.names.iter().find(|(_, name)| *name == monitor.name).map_or(0, |&(i, _)| i);
         let output = outputs.into_iter().nth(index).ok_or("no monitor to capture")?;
-        Ok(Self { queue, state, manager, shm, output, buffer: None })
+        Ok(Self { queue, state, manager, shm, output, index, buffer: None })
     }
 
     pub fn grab(&mut self) -> Result<Picture, String> {
@@ -114,6 +116,35 @@ impl Capture {
         }
 
         let blue_first = matches!(shape.format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888);
+        let turn = self.state.transforms.iter().rev().find(|(i, _)| *i == self.index).map_or(wl_output::Transform::Normal, |t| t.1);
+        if turn != wl_output::Transform::Normal {
+            use wl_output::Transform as T;
+            let mut pixels = Vec::new();
+            for row in 0..ROWS {
+                for column in 0..super::COLUMNS {
+                    let (mut u, v) = ((column as f32 + 0.5) / super::COLUMNS as f32, (row as f32 + 0.5) / ROWS as f32);
+                    if matches!(turn, T::Flipped | T::Flipped90 | T::Flipped180 | T::Flipped270) {
+                        u = 1. - u;
+                    }
+                    let (x, y) = match turn {
+                        T::_90 | T::Flipped90 => (v, 1. - u),
+                        T::_180 | T::Flipped180 => (1. - u, 1. - v),
+                        T::_270 | T::Flipped270 => (1. - v, u),
+                        _ => (u, v),
+                    };
+                    let x = ((x * shape.width as f32) as u32).min(shape.width - 1);
+                    let mut y = ((y * shape.height as f32) as u32).min(shape.height - 1);
+                    if self.state.upside_down {
+                        y = shape.height - 1 - y;
+                    }
+                    let mut p = [0u8; 4];
+                    buffer.file.read_exact_at(&mut p, u64::from(y) * u64::from(shape.stride) + u64::from(x) * 4)
+                        .map_err(|error| failed(error.to_string()))?;
+                    pixels.push(if blue_first { [p[2], p[1], p[0]] } else { [p[0], p[1], p[2]] });
+                }
+            }
+            return Ok(Picture { pixels });
+        }
         let mut line = vec![0; shape.width as usize * 4];
         let mut pixels = Vec::new();
         for row in 0..ROWS {
@@ -192,7 +223,9 @@ impl Dispatch<wl_output::WlOutput, usize> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = event {
+        if let wl_output::Event::Geometry { transform: WEnum::Value(transform), .. } = event {
+            state.transforms.push((*index, transform));
+        } else if let wl_output::Event::Name { name } = event {
             state.names.push((*index, name));
         }
     }

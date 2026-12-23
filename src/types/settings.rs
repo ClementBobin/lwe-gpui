@@ -147,6 +147,11 @@ pub struct Settings {
     pub led_offset: u16,
     /// The strip goes counterclockwise.
     pub led_reverse: bool,
+    /// Where each RGB device (by name) sits around the screen.
+    pub led_places: std::collections::BTreeMap<String, crate::types::led::Place>,
+    pub led_pattern: crate::types::led::KeyPattern,
+    /// Per-key colors, such as {"W": "#ff0000"}.
+    pub led_keys: std::collections::BTreeMap<String, String>,
     /// How many wallpapers the compatibility scan tests at once (1 to 8).
     pub scan_workers: usize,
     /// A scan skips wallpapers that already have a result, unless they changed since.
@@ -198,6 +203,9 @@ impl Default for Settings {
             led_monitor: String::new(),
             led_offset: 0,
             led_reverse: false,
+            led_places: Default::default(),
+            led_pattern: Default::default(),
+            led_keys: Default::default(),
             scan_workers: 3,
             scan_only_new: true,
             assets_dir: String::new(),

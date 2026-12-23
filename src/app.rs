@@ -971,6 +971,11 @@ impl Shell {
         self.sync_leds();
     }
 
+    fn device_config(&self) -> crate::types::led::DeviceConfig {
+        let s = &self.settings;
+        crate::types::led::DeviceConfig { places: s.led_places.clone(), pattern: s.led_pattern, keys: s.led_keys.clone() }
+    }
+
     /// Starts Ambilight, or restarts it when the monitor or the layout changed.
     fn follow_screen(&mut self) {
         let chosen = self.displays.iter().find(|display| display.name == self.settings.led_monitor);
@@ -986,10 +991,11 @@ impl Shell {
         };
         let layout = Layout { offset: self.settings.led_offset, reverse: self.settings.led_reverse };
         let (host, port) = (self.settings.led_host.clone(), self.settings.led_port);
-        let asked = format!("{monitor:?}|{layout:?}|{host}:{port}");
+        let config = self.device_config();
+        let asked = format!("{monitor:?}|{layout:?}|{host}:{port}|{config:?}");
         if self.led_last.as_ref() != Some(&asked) {
             self.led_last = Some(asked);
-            self.leds.get_or_insert_with(Leds::start).follow(&host, port, monitor, layout);
+            self.leds.get_or_insert_with(Leds::start).follow(&host, port, monitor, layout, config);
         }
     }
 
@@ -1011,7 +1017,8 @@ impl Shell {
             return;
         }
         self.led_last = Some(asked);
-        self.leds.get_or_insert_with(Leds::start).send(&host, port, preview);
+        let config = self.device_config();
+        self.leds.get_or_insert_with(Leds::start).send(&host, port, preview, config);
     }
 
     /// Sends the current wallpaper's color again (after the switch in Settings was flipped).

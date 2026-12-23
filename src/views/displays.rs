@@ -292,6 +292,38 @@ impl Shell {
             .children(saved)
     }
 
+    /// Where each RGB device sits; a click moves it to the next place.
+    fn led_places_card(&self, cx: &mut Context<Self>) -> Div {
+        let names = self.leds.as_ref().map(|leds| leds.devices()).unwrap_or_default();
+        let line = |label: String| div().flex().items_center().justify_between().gap_3().child(label);
+        let pattern = self.settings.led_pattern;
+        let mut card = div().flex().flex_col().gap_2().p_4().rounded_lg().bg(rgb(theme::card()))
+            .child("LED placement")
+            .child(line(format!("Keyboard: {}", pattern.label())).child(ghost_button("led-pattern", "refresh", "Change").on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.settings.led_pattern = pattern.next();
+                    this.save_settings();
+                    this.resend_leds();
+                    cx.notify();
+                }),
+            )));
+        if names.is_empty() {
+            card = card.child(div().text_xs().text_color(rgb(theme::muted())).child("Turn Ambilight on to list devices, then reopen this page."));
+        }
+        for (i, name) in names.into_iter().enumerate() {
+            let place = self.settings.led_places.get(&name).copied().unwrap_or_default();
+            card = card.child(line(format!("{name}: {}", place.label())).child(ghost_button(("led-place", i), "monitor", "Move").on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.settings.led_places.insert(name.clone(), place.next());
+                    this.save_settings();
+                    this.resend_leds();
+                    cx.notify();
+                }),
+            )));
+        }
+        card
+    }
+
     pub(crate) fn displays_page(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let rows: Vec<Div> = self
             .displays
@@ -440,6 +472,7 @@ impl Shell {
             .child(layout)
             .child(self.apply_card(cx))
             .children((self.displays.len() >= 2).then(|| self.groups_card(cx)))
+            .child(self.led_places_card(cx))
             .child(div().text_lg().font_weight(FontWeight::BOLD).child("Display Settings"))
             .children(rows)
     }

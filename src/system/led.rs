@@ -14,7 +14,10 @@ use std::{
     time::Instant,
 };
 
-use openrgb2::{Color, ControllerGroup, OpenRgbClient};
+use openrgb2::{Color, ControllerGroup, DeviceType, OpenRgbClient};
+
+use crate::system::keyboard_layout;
+use crate::types::led::{DeviceConfig, KeyPattern, Place};
 
 use crate::system::ambilight::{self, Capture, Layout, Monitor};
 
@@ -63,12 +66,15 @@ struct Job {
     host: String,
     port: u16,
     show: Show,
+    config: DeviceConfig,
 }
 
 /// The LED worker: it shows a wallpaper color, or follows the screen (Ambilight).
 pub struct Leds {
     jobs: Sender<Job>,
     status: Arc<Mutex<String>>,
+    /// Device names seen on the server, for the Displays page.
+    devices: Arc<Mutex<Vec<String>>>,
 }
 
 impl Leds {
@@ -76,25 +82,31 @@ impl Leds {
         let (jobs, receiver) = mpsc::channel();
         let status = Arc::new(Mutex::new(String::new()));
         let shared = status.clone();
-        thread::spawn(move || worker(receiver, shared));
-        Self { jobs, status }
+        let devices = Arc::new(Mutex::new(Vec::new()));
+        let found = devices.clone();
+        thread::spawn(move || worker(receiver, shared, found));
+        Self { jobs, status, devices }
     }
 
-    pub fn send(&self, host: &str, port: u16, preview: PathBuf) {
-        self.ask(host, port, Show::Preview(preview));
+    pub fn send(&self, host: &str, port: u16, preview: PathBuf, config: DeviceConfig) {
+        self.ask(host, port, Show::Preview(preview), config);
     }
 
-    pub fn follow(&self, host: &str, port: u16, monitor: Monitor, layout: Layout) {
-        self.ask(host, port, Show::Screen(monitor, layout));
+    pub fn follow(&self, host: &str, port: u16, monitor: Monitor, layout: Layout, config: DeviceConfig) {
+        self.ask(host, port, Show::Screen(monitor, layout), config);
     }
 
     /// Stops following the screen. The LEDs keep their last colors.
     pub fn stop(&self) {
-        self.ask("", 0, Show::Nothing);
+        self.ask("", 0, Show::Nothing, DeviceConfig::default());
     }
 
-    fn ask(&self, host: &str, port: u16, show: Show) {
-        let _ = self.jobs.send(Job { host: host.to_string(), port, show });
+    fn ask(&self, host: &str, port: u16, show: Show, config: DeviceConfig) {
+        let _ = self.jobs.send(Job { host: host.to_string(), port, show, config });
+    }
+
+    pub fn devices(&self) -> Vec<String> {
+        self.devices.lock().map(|d| d.clone()).unwrap_or_default()
     }
 
     /// What the last attempt did, for the Settings page.
@@ -103,7 +115,7 @@ impl Leds {
     }
 }
 
-fn worker(jobs: Receiver<Job>, status: Arc<Mutex<String>>) {
+fn worker(jobs: Receiver<Job>, status: Arc<Mutex<String>>, found: Arc<Mutex<Vec<String>>>) {
     let say = |text: String| {
         if let Ok(mut status) = status.lock() {
             *status = text;
@@ -124,12 +136,12 @@ fn worker(jobs: Receiver<Job>, status: Arc<Mutex<String>>) {
         }
         let result = match &job.show {
             Show::Preview(preview) => image_color(preview).and_then(|[r, g, b]| {
-                let devices = runtime.block_on(apply(&mut link, &job.host, job.port, [r, g, b]))?;
+                let devices = runtime.block_on(apply(&mut link, &job.host, job.port, [r, g, b], &job.config))?;
                 say(format!("{devices} device(s) set to #{r:02x}{g:02x}{b:02x}"));
                 Ok(())
             }),
             Show::Screen(monitor, layout) => {
-                follow(&runtime, &mut link, &job, monitor, *layout, &jobs, &say).map(|next| pending = next)
+                follow(&runtime, &mut link, &job, monitor, *layout, &jobs, &say, &found).map(|next| pending = next)
             }
             Show::Nothing => {
                 say(String::new());
@@ -138,7 +150,17 @@ fn worker(jobs: Receiver<Job>, status: Arc<Mutex<String>>) {
         };
         if let Err(error) = result {
             link = None;
-            say(error);
+            // Ambilight tries again by itself until another job arrives.
+            if matches!(job.show, Show::Screen(..)) {
+                say(format!("{error}. Retrying..."));
+                match jobs.recv_timeout(std::time::Duration::from_secs(3)) {
+                    Ok(next) => pending = Some(next),
+                    Err(mpsc::RecvTimeoutError::Timeout) => pending = Some(job),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            } else {
+                say(error);
+            }
         }
     }
 }
@@ -152,12 +174,19 @@ fn follow(
     layout: Layout,
     jobs: &Receiver<Job>,
     say: &impl Fn(String),
+    found: &Mutex<Vec<String>>,
 ) -> Result<Option<Job>, String> {
     let mut capture = Capture::open(monitor)?;
     runtime.block_on(connect(link, &job.host, job.port))?;
     let Some((_, controllers)) = link.as_ref() else { return Ok(None) };
+    if let Ok(mut names) = found.lock() {
+        *names = controllers.iter().map(|c| c.name().to_string()).collect();
+    }
     let mut devices = Vec::new();
     for controller in controllers.iter() {
+        if job.config.places.get(controller.name()) == Some(&Place::Off) {
+            continue;
+        }
         if runtime.block_on(controller.set_controllable_mode()).is_ok() && controller.num_leds() > 0 {
             devices.push((controller, Vec::new()));
         }
@@ -176,7 +205,20 @@ fn follow(
         let picture = capture.grab()?;
         for (controller, shown) in &mut devices {
             let count = controller.num_leds();
-            let target = ambilight::colors(&picture, count, layout, monitor.width, monitor.height);
+            let place = job.config.places.get(controller.name()).copied().unwrap_or_default();
+            let along = |i: usize| (i as f32 + 0.5) / count as f32;
+            let target: Vec<[u8; 3]> = if controller.device_type() == DeviceType::Keyboard {
+                controller.led_iter().enumerate().map(|(i, led)| key_color(&job.config, led.name(), along(i), Some(&picture))).collect()
+            } else {
+                let edge = |x, y| ambilight::at_point(&picture, x, y);
+                match place {
+                    Place::Top => (0..count).map(|i| edge(along(i), 0.05)).collect(),
+                    Place::Bottom => (0..count).map(|i| edge(along(i), 0.95)).collect(),
+                    Place::Left => (0..count).map(|i| edge(0.05, 1. - along(i))).collect(),
+                    Place::Right => (0..count).map(|i| edge(0.95, 1. - along(i))).collect(),
+                    _ => ambilight::colors(&picture, count, layout, monitor.width, monitor.height),
+                }
+            };
             let before = shown.clone();
             ambilight::smooth(shown, &target);
             // A still picture needs no traffic.
@@ -208,7 +250,7 @@ async fn connect(link: &mut Option<(String, ControllerGroup)>, host: &str, port:
 }
 
 /// Connects when needed and sets every controllable device to `color`. Returns how many it did.
-async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u16, [r, g, b]: [u8; 3]) -> Result<usize, String> {
+async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u16, [r, g, b]: [u8; 3], config: &DeviceConfig) -> Result<usize, String> {
     connect(link, host, port).await?;
     let Some((_, controllers)) = link.as_ref() else { return Ok(0) };
     let mut done = 0;
@@ -217,7 +259,23 @@ async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u
         if controller.set_controllable_mode().await.is_err() {
             continue;
         }
-        if controller.set_leds(vec![Color::new(r, g, b); controller.num_leds()]).await.is_ok() {
+        if config.places.get(controller.name()) == Some(&Place::Off) {
+            continue;
+        }
+        let count = controller.num_leds();
+        let colors: Vec<Color> = if controller.device_type() == DeviceType::Keyboard {
+            controller.led_iter().enumerate().map(|(i, led)| {
+                let [r, g, b] = if config.pattern == KeyPattern::Screen && !config.keys.contains_key(keyboard_layout::short_name(led.name())) {
+                    [r, g, b]
+                } else {
+                    key_color(config, led.name(), (i as f32 + 0.5) / count as f32, None)
+                };
+                Color::new(r, g, b)
+            }).collect()
+        } else {
+            vec![Color::new(r, g, b); count]
+        };
+        if controller.set_leds(colors).await.is_ok() {
             done += 1;
         }
     }
@@ -225,6 +283,23 @@ async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u
         return Err("OpenRGB has no device that can be set from here".into());
     }
     Ok(done)
+}
+
+/// One key: its own color if set, else the pattern. `along` places keys with an unknown name.
+fn key_color(config: &DeviceConfig, led: &str, along: f32, picture: Option<&ambilight::Picture>) -> [u8; 3] {
+    let own = config.keys.get(keyboard_layout::short_name(led));
+    if let Some(rgb) = own.and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()) {
+        let [_, r, g, b] = rgb.to_be_bytes();
+        return [r, g, b];
+    }
+    let (x, y) = keyboard_layout::position(led).unwrap_or((along, 0.5));
+    // A fully saturated color for a hue from 0 to 1.
+    let hue = |h: f32| [0., 2. / 3., 1. / 3.].map(|shift| (((((h + shift).fract() * 6.) - 3.).abs() - 1.).clamp(0., 1.) * 255.) as u8);
+    match config.pattern {
+        KeyPattern::Screen => picture.map_or([0; 3], |p| ambilight::at_point(p, x, y)),
+        KeyPattern::Rainbow => hue(x),
+        KeyPattern::Rows => hue(y),
+    }
 }
 
 #[cfg(test)]

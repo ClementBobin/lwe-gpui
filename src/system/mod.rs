@@ -3,6 +3,7 @@
 pub mod ambilight;
 pub mod autostart;
 pub mod displays;
+pub mod keyboard_layout;
 pub mod led;
 pub mod meta;
 pub mod scan;
