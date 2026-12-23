@@ -2898,6 +2898,7 @@ dependencies = [
  "ureq",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "x11rb",
 ]
 

@@ -630,7 +630,7 @@ impl Shell {
         let s = &self.settings;
         let status = self.leds.as_ref().map(|leds| leds.status()).filter(|text| !text.is_empty());
         let hint = div().text_xs().text_color(rgb(theme::muted())).child(format!(
-            "Needs OpenRGB with its SDK server started (Server tab). Server: {}:{} (led_host and led_port in settings.json).{}",
+            "Needs OpenRGB with its SDK server started (Server tab). Server: {}:{} (led_host and led_port in settings.json). Ambilight needs the first switch on; the strip starts bottom left (led_offset moves it, led_monitor picks the screen).{}",
             s.led_host,
             s.led_port,
             status.map_or(String::new(), |text| format!(" Last result: {text}.")),
@@ -641,6 +641,20 @@ impl Shell {
             "RGB devices follow the wallpaper",
             vec![
                 self.toggle_then("Sync LEDs with the wallpaper", s.led_enabled, |s| &mut s.led_enabled, Shell::resend_leds, cx),
+                self.toggle_then(
+                    "Ambilight: follow the screen in real time",
+                    s.led_ambilight,
+                    |s| &mut s.led_ambilight,
+                    Shell::resend_leds,
+                    cx,
+                ),
+                self.toggle_then(
+                    "Strip goes counterclockwise",
+                    s.led_reverse,
+                    |s| &mut s.led_reverse,
+                    Shell::resend_leds,
+                    cx,
+                ),
                 hint,
             ],
         )

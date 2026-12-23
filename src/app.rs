@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use crate::{
+    system::ambilight::{Layout, Monitor},
     backend::Backend,
     config, library,
     system::{
@@ -970,10 +971,36 @@ impl Shell {
         self.sync_leds();
     }
 
+    /// Starts Ambilight, or restarts it when the monitor or the layout changed.
+    fn follow_screen(&mut self) {
+        let chosen = self.displays.iter().find(|display| display.name == self.settings.led_monitor);
+        let Some(display) = chosen.or_else(|| self.displays.iter().find(|d| d.primary)).or(self.displays.first()) else {
+            return;
+        };
+        let monitor = Monitor {
+            name: display.name.clone(),
+            x: display.x,
+            y: display.y,
+            width: display.width,
+            height: display.height,
+        };
+        let layout = Layout { offset: self.settings.led_offset, reverse: self.settings.led_reverse };
+        let (host, port) = (self.settings.led_host.clone(), self.settings.led_port);
+        let asked = format!("{monitor:?}|{layout:?}|{host}:{port}");
+        if self.led_last.as_ref() != Some(&asked) {
+            self.led_last = Some(asked);
+            self.leds.get_or_insert_with(Leds::start).follow(&host, port, monitor, layout);
+        }
+    }
+
     /// Sets the RGB hardware to the color of the wallpaper on the target monitor, when that
     /// changed since the last time. Does nothing while "Sync LEDs" is off.
     pub(crate) fn sync_leds(&mut self) {
         if !self.settings.led_enabled {
+            return;
+        }
+        if self.settings.led_ambilight {
+            self.follow_screen();
             return;
         }
         let Some(wallpaper) = self.active.and_then(|i| self.library.get(i)) else { return };
@@ -990,6 +1017,10 @@ impl Shell {
     /// Sends the current wallpaper's color again (after the switch in Settings was flipped).
     pub(crate) fn resend_leds(&mut self) {
         self.led_last = None;
+        // Ends Ambilight when it, or LED sync, was just switched off.
+        if let Some(leds) = &self.leds {
+            leds.stop();
+        }
         self.sync_leds();
     }
 

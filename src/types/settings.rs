@@ -139,6 +139,14 @@ pub struct Settings {
     /// Where that server listens (OpenRGB's default is 127.0.0.1:6742).
     pub led_host: String,
     pub led_port: u16,
+    /// LEDs follow the screen edges in real time instead of one wallpaper color.
+    pub led_ambilight: bool,
+    /// The monitor Ambilight follows. Empty: the primary one.
+    pub led_monitor: String,
+    /// LEDs from the bottom left corner to the strip's first one.
+    pub led_offset: u16,
+    /// The strip goes counterclockwise.
+    pub led_reverse: bool,
     /// How many wallpapers the compatibility scan tests at once (1 to 8).
     pub scan_workers: usize,
     /// A scan skips wallpapers that already have a result, unless they changed since.
@@ -186,6 +194,10 @@ impl Default for Settings {
             led_enabled: false,
             led_host: "127.0.0.1".to_string(),
             led_port: 6742,
+            led_ambilight: false,
+            led_monitor: String::new(),
+            led_offset: 0,
+            led_reverse: false,
             scan_workers: 3,
             scan_only_new: true,
             assets_dir: String::new(),

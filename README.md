@@ -30,6 +30,16 @@ src/
 To add a screen: create `src/views/<name>.rs` with an `impl Shell` method,
 declare it in `views/mod.rs`, and call it from `app.rs`.
 
+## Ambilight
+
+Settings → LED hardware: turn on **Sync LEDs with the wallpaper**, then **Ambilight**. About 20 times a
+second, each LED takes the color of the screen edge next to it. It follows what is on the screen,
+windows included. OpenRGB must run with its SDK server started.
+
+- Each device's LEDs are one loop, from the bottom left, clockwise. In `settings.json`, `led_offset`
+  moves the start and `led_monitor` picks the monitor (the primary one by default).
+- Works on X11, Hyprland, Sway and other wlroots compositors. Not on GNOME or KDE Wayland.
+
 ## Keyboard
 
 | Key | Does |

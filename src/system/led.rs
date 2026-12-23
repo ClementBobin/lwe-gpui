@@ -8,12 +8,15 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread,
+    time::Instant,
 };
 
 use openrgb2::{Color, ControllerGroup, OpenRgbClient};
+
+use crate::system::ambilight::{self, Capture, Layout, Monitor};
 
 /// The color a wallpaper is known by: its most vivid one, at full brightness.
 ///
@@ -47,13 +50,22 @@ pub fn image_color(path: &Path) -> Result<[u8; 3], String> {
     dominant_color(small.pixels().map(|pixel| pixel.0)).ok_or_else(|| "the preview is all black".to_string())
 }
 
+/// What the LEDs should show.
+enum Show {
+    /// The main color of a wallpaper preview.
+    Preview(PathBuf),
+    /// The edges of a monitor, continuously.
+    Screen(Monitor, Layout),
+    Nothing,
+}
+
 struct Job {
     host: String,
     port: u16,
-    preview: PathBuf,
+    show: Show,
 }
 
-/// The LED worker: send it a wallpaper preview and it sets every device to its color.
+/// The LED worker: it shows a wallpaper color, or follows the screen (Ambilight).
 pub struct Leds {
     jobs: Sender<Job>,
     status: Arc<Mutex<String>>,
@@ -69,7 +81,20 @@ impl Leds {
     }
 
     pub fn send(&self, host: &str, port: u16, preview: PathBuf) {
-        let _ = self.jobs.send(Job { host: host.to_string(), port, preview });
+        self.ask(host, port, Show::Preview(preview));
+    }
+
+    pub fn follow(&self, host: &str, port: u16, monitor: Monitor, layout: Layout) {
+        self.ask(host, port, Show::Screen(monitor, layout));
+    }
+
+    /// Stops following the screen. The LEDs keep their last colors.
+    pub fn stop(&self) {
+        self.ask("", 0, Show::Nothing);
+    }
+
+    fn ask(&self, host: &str, port: u16, show: Show) {
+        let _ = self.jobs.send(Job { host: host.to_string(), port, show });
     }
 
     /// What the last attempt did, for the Settings page.
@@ -89,26 +114,83 @@ fn worker(jobs: Receiver<Job>, status: Arc<Mutex<String>>) {
     };
     // The open connection and the server it goes to.
     let mut link: Option<(String, ControllerGroup)> = None;
-    while let Ok(mut job) = jobs.recv() {
-        // Only the newest wallpaper matters when several arrive together.
+    // A job that arrived while following the screen, to do next.
+    let mut pending = None;
+    loop {
+        let Some(mut job) = pending.take().or_else(|| jobs.recv().ok()) else { return };
+        // Only the newest request matters when several arrive together.
         while let Ok(newer) = jobs.try_recv() {
             job = newer;
         }
-        let result = image_color(&job.preview).and_then(|color| {
-            runtime.block_on(apply(&mut link, &job.host, job.port, color)).map(|devices| (devices, color))
-        });
-        match result {
-            Ok((devices, [r, g, b])) => say(format!("{devices} device(s) set to #{r:02x}{g:02x}{b:02x}")),
-            Err(error) => {
-                link = None;
-                say(error);
+        let result = match &job.show {
+            Show::Preview(preview) => image_color(preview).and_then(|[r, g, b]| {
+                let devices = runtime.block_on(apply(&mut link, &job.host, job.port, [r, g, b]))?;
+                say(format!("{devices} device(s) set to #{r:02x}{g:02x}{b:02x}"));
+                Ok(())
+            }),
+            Show::Screen(monitor, layout) => {
+                follow(&runtime, &mut link, &job, monitor, *layout, &jobs, &say).map(|next| pending = next)
             }
+            Show::Nothing => {
+                say(String::new());
+                Ok(())
+            }
+        };
+        if let Err(error) = result {
+            link = None;
+            say(error);
         }
     }
 }
 
-/// Connects when needed and sets every controllable device to `color`. Returns how many it did.
-async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u16, [r, g, b]: [u8; 3]) -> Result<usize, String> {
+/// Follows the screen until another job arrives, which is returned.
+fn follow(
+    runtime: &tokio::runtime::Runtime,
+    link: &mut Option<(String, ControllerGroup)>,
+    job: &Job,
+    monitor: &Monitor,
+    layout: Layout,
+    jobs: &Receiver<Job>,
+    say: &impl Fn(String),
+) -> Result<Option<Job>, String> {
+    let mut capture = Capture::open(monitor)?;
+    runtime.block_on(connect(link, &job.host, job.port))?;
+    let Some((_, controllers)) = link.as_ref() else { return Ok(None) };
+    let mut devices = Vec::new();
+    for controller in controllers.iter() {
+        if runtime.block_on(controller.set_controllable_mode()).is_ok() && controller.num_leds() > 0 {
+            devices.push((controller, Vec::new()));
+        }
+    }
+    if devices.is_empty() {
+        return Err("OpenRGB has no device that can be set from here".into());
+    }
+    say(format!("Ambilight follows {} on {} device(s)", monitor.name, devices.len()));
+    loop {
+        match jobs.try_recv() {
+            Ok(next) => return Ok(Some(next)),
+            Err(TryRecvError::Disconnected) => return Ok(None),
+            Err(TryRecvError::Empty) => {}
+        }
+        let started = Instant::now();
+        let picture = capture.grab()?;
+        for (controller, shown) in &mut devices {
+            let count = controller.num_leds();
+            let target = ambilight::colors(&picture, count, layout, monitor.width, monitor.height);
+            let before = shown.clone();
+            ambilight::smooth(shown, &target);
+            // A still picture needs no traffic.
+            if *shown != before {
+                let leds: Vec<Color> = shown.iter().map(|&[r, g, b]| Color::new(r, g, b)).collect();
+                runtime.block_on(controller.set_leds(leds)).map_err(|error| format!("OpenRGB stopped: {error}"))?;
+            }
+        }
+        thread::sleep(ambilight::FRAME.saturating_sub(started.elapsed()));
+    }
+}
+
+/// Connects to the server, unless already connected to it.
+async fn connect(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u16) -> Result<(), String> {
     let server = format!("{host}:{port}");
     if link.as_ref().is_none_or(|(open, _)| *open != server) {
         let address = server
@@ -122,6 +204,12 @@ async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u
         let controllers = client.get_all_controllers().await.map_err(|error| error.to_string())?;
         *link = Some((server, controllers));
     }
+    Ok(())
+}
+
+/// Connects when needed and sets every controllable device to `color`. Returns how many it did.
+async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u16, [r, g, b]: [u8; 3]) -> Result<usize, String> {
+    connect(link, host, port).await?;
     let Some((_, controllers)) = link.as_ref() else { return Ok(0) };
     let mut done = 0;
     for controller in controllers.iter() {

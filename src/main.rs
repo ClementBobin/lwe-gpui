@@ -86,6 +86,8 @@ fn main() {
 
             let mut shell = Shell::new(cx, tray);
             shell.run_startup();
+            // Ambilight follows the screen even when no wallpaper starts with the app.
+            shell.sync_leds();
             shell
         });
 
