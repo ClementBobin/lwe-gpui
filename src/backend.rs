@@ -22,8 +22,22 @@ pub struct LogLine {
     pub text: String,
 }
 
+/// How long the old renderer stays up while the new one loads.
+const HANDOVER: Duration = Duration::from_secs(2);
+
+fn end(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn take(slot: &Mutex<Option<Child>>) -> Option<Child> {
+    slot.lock().ok().and_then(|mut child| child.take())
+}
+
 struct Instance {
     child: Child,
+    /// The renderer being replaced, until the handover is over.
+    previous: Arc<Mutex<Option<Child>>>,
     /// The full command line; a different one means the process must be restarted.
     command: String,
     /// Frozen with SIGSTOP.
@@ -76,7 +90,6 @@ impl Backend {
                 return Ok(());
             }
         }
-        self.stop_screen(screen);
         if let Ok(mut logs) = self.logs.lock() {
             logs.retain(|line| line.screen != screen);
         }
@@ -94,7 +107,23 @@ impl Backend {
         if let Some(stderr) = child.stderr.take() {
             pump(stderr, screen.to_string(), true, self.logs.clone());
         }
-        self.instances.insert(screen.to_string(), Instance { child, command, paused: false, started: Instant::now() });
+        // The new renderer is started before the old one ends, so the desktop is never empty.
+        let mut replaced = None;
+        if let Some(old) = self.instances.remove(screen) {
+            if let Some(older) = take(&old.previous) {
+                end(older);
+            }
+            replaced = Some(old.child);
+        }
+        let previous = Arc::new(Mutex::new(replaced));
+        let slot = previous.clone();
+        thread::spawn(move || {
+            thread::sleep(HANDOVER);
+            if let Some(old) = take(&slot) {
+                end(old);
+            }
+        });
+        self.instances.insert(screen.to_string(), Instance { child, previous, command, paused: false, started: Instant::now() });
         Ok(())
     }
 
@@ -122,9 +151,11 @@ impl Backend {
     }
 
     pub fn stop_screen(&mut self, screen: &str) {
-        if let Some(mut instance) = self.instances.remove(screen) {
-            let _ = instance.child.kill();
-            let _ = instance.child.wait();
+        if let Some(instance) = self.instances.remove(screen) {
+            if let Some(old) = take(&instance.previous) {
+                end(old);
+            }
+            end(instance.child);
         }
     }
 
