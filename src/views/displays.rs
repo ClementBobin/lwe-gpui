@@ -164,29 +164,10 @@ impl Shell {
             .child(actions)
     }
 
-    /// What the "Apply to displays" card applies: a chosen playlist, else the wallpaper that is
-    /// selected on the Installed page, else the one the target monitor shows.
-    fn apply_subject(&self) -> Option<(ApplyTarget, String)> {
-        if let Some(index) = self.displays_playlist.filter(|&i| i < self.playlists.len()) {
-            return Some((ApplyTarget::Playlist(index), format!("Playlist {}", self.playlists[index].name)));
-        }
-        let index = self.selected.or(self.active)?;
-        Some((ApplyTarget::Wallpaper(index), self.library.get(index)?.title.clone()))
-    }
-
     /// "Apply to displays": the ways to apply that the Apply button of a wallpaper leaves out.
     fn apply_card(&self, cx: &mut Context<Self>) -> Div {
-        let subject = self.apply_subject();
-        let playlists = self.playlists.iter().enumerate().map(|(i, playlist)| {
-            let on = self.displays_playlist == Some(i);
-            pill(("apply-playlist", i), "list", playlist.name.clone(), false, on).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.displays_playlist = if on { None } else { Some(i) };
-                    cx.notify();
-                },
-            ))
-        });
-        let mut card = div()
+        let subject = self.selected.or(self.active).filter(|&i| i < self.library.len());
+        let card = div()
             .flex()
             .flex_col()
             .gap_3()
@@ -195,16 +176,11 @@ impl Shell {
             .bg(rgb(theme::card()))
             .border_1()
             .border_color(rgb(theme::line()))
-            .child(div().font_weight(FontWeight::BOLD).child("Apply to displays"))
-            .child(div().text_color(rgb(theme::muted())).child(match &subject {
-                Some((_, name)) => format!("Applies: {name}. Select another wallpaper in Installed, or pick a playlist below."),
-                None => "Select a wallpaper in Installed first, or pick a playlist below.".to_string(),
-            }));
-        if !self.playlists.is_empty() {
-            card = card.child(div().flex().flex_wrap().items_center().gap_2().children(playlists));
-        }
-        let Some((target, _)) = subject else { return card };
-        let is_wallpaper = matches!(target, ApplyTarget::Wallpaper(_));
+            .child(div().font_weight(FontWeight::BOLD).child("Apply to displays"));
+        let Some(index) = subject else {
+            return card.child(div().text_color(rgb(theme::muted())).child("Select a wallpaper in Installed first."));
+        };
+        let target = ApplyTarget::Wallpaper(index);
         let go = move |id: (&'static str, usize), icon_name: &'static str, label: String, screens: Screens, cx: &mut Context<Self>| {
             pill(id, icon_name, label, false, false).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.run_apply(target, screens);
@@ -220,21 +196,12 @@ impl Shell {
             .collect();
         if self.displays.len() >= 2 {
             buttons.push(go(("apply-all", 0), "copy", "Clone to all displays".into(), Screens::All, cx));
-            if is_wallpaper {
-                buttons.push(go(("apply-stretch", 0), "layers", "Stretch across all".into(), Screens::Stretched, cx));
-                for (g, group) in self.settings.display_groups.iter().enumerate() {
-                    buttons.push(go(("apply-group", g), "layers", format!("Stretch: {}", group.label()), Screens::Group(g), cx));
-                }
+            buttons.push(go(("apply-stretch", 0), "layers", "Stretch across all".into(), Screens::Stretched, cx));
+            for (g, group) in self.settings.display_groups.iter().enumerate() {
+                buttons.push(go(("apply-group", g), "layers", format!("Stretch: {}", group.label()), Screens::Group(g), cx));
             }
         }
-        let startup = pill("apply-startup", "power", "Start with this at launch", false, false).on_click(cx.listener(
-            move |this, _: &ClickEvent, _, cx| {
-                this.set_startup_choice(target);
-                cx.notify();
-            },
-        ));
         card.child(div().flex().flex_wrap().items_center().gap_2().children(buttons))
-            .child(div().flex().items_center().gap_2().child(startup))
     }
 
     /// "Display groups": pick monitors, save them, then stretch one wallpaper across them from

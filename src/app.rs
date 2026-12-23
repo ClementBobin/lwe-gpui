@@ -98,8 +98,6 @@ pub struct Shell {
     pub(crate) displays_real: bool,
     /// Monitor that Apply targets.
     pub(crate) target: usize,
-    /// Displays page: the playlist chosen to apply instead of the selected wallpaper.
-    pub(crate) displays_playlist: Option<usize>,
     pub(crate) playlists: Vec<Playlist>,
     pub(crate) draft: Option<PlaylistDraft>,
     pub(crate) running: Option<Running>,
@@ -299,7 +297,6 @@ impl Shell {
             displays,
             displays_real,
             target: 0,
-            displays_playlist: None,
             playlists: config::load("playlists.json"),
             draft: None,
             running: None,
@@ -1266,15 +1263,6 @@ impl Shell {
             self.last = LastApplied { pick, all };
             config::save("last.json", &self.last);
         }
-    }
-
-    /// "Start with this at launch": the wallpaper or playlist the app starts with from now on.
-    pub(crate) fn set_startup_choice(&mut self, target: ApplyTarget) {
-        let Some(pick) = self.pick_text(target) else { return };
-        self.settings.startup_choice = pick;
-        self.settings.startup_mode = StartupMode::Chosen;
-        self.save_settings();
-        self.status = "The app will start with this".into();
     }
 
     /// The name of the chosen startup wallpaper or playlist, if it still exists.
