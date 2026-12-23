@@ -48,6 +48,10 @@ impl Shell {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.page = page;
                         this.popup = None;
+                        // The hidden view does not stay open behind your back.
+                        if this.view_hidden {
+                            this.show_hidden(false);
+                        }
                         if page == Page::Workshop && !this.workshop.loaded {
                             this.fetch_workshop(cx);
                         }

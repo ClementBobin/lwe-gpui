@@ -3,7 +3,7 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, deferred, d
 use crate::{
     app::{Popup, SettingMenu, Shell},
     theme,
-    types::{Compat, GridSize, MAX_SCAN_WORKERS, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
+    types::{Compat, GridSize, MAX_SCAN_WORKERS, Page, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
     ui::{
         edit_text, ghost_button, heading, icon, icon_button, popup_item, row, row_with, settings_card, switch, text_field,
     },
@@ -254,6 +254,15 @@ impl Shell {
             ),
             row_with(tray_label, self.switch_for("Enable system tray", s.tray_enabled, |s| &mut s.tray_enabled, false, None, cx)),
         ];
+        let hidden_wallpapers = ghost_button("show-hidden", "eye", "Show").on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.show_hidden(true);
+                this.page = Page::Installed;
+                this.popup = None;
+                cx.notify();
+            },
+        ));
+        rows.push(row("Hidden wallpapers", div().child(hidden_wallpapers)));
         if self.tray_expanded {
             rows.push(Self::disabled(
                 self.toggle_then(

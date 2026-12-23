@@ -313,7 +313,6 @@ impl Shell {
         let side = ((width - (columns - 1) as f32 * theme::GAP) / columns as f32).max(80.);
         let row_height = side + theme::GAP;
         let rows = shown.len().div_ceil(columns);
-        let hidden_count = self.hidden.len();
         let source = if self.view_hidden {
             "Hidden wallpapers. They stay installed and are skipped by Random."
         } else if self.real { "Wallpapers downloaded to your system" } else { "Placeholder wallpapers (no Steam library found)" };
@@ -365,21 +364,15 @@ impl Shell {
                         div()
                             .flex()
                             .gap_2()
-                            .child(
-                                pill(
-                                    "view-hidden",
-                                    if self.view_hidden { "eye" } else { "eye-off" },
-                                    if self.view_hidden { "Back to library".to_string() } else { format!("Hidden ({hidden_count})") },
-                                    false,
-                                    self.view_hidden,
-                                )
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.view_hidden = !this.view_hidden;
-                                    this.checked.clear();
-                                    this.selected = None;
-                                    cx.notify();
-                                })),
-                            )
+                            // The way in is in Settings; only the way out shows here.
+                            .children(self.view_hidden.then(|| {
+                                pill("view-hidden", "eye", "Back to library", false, true).on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.show_hidden(false);
+                                        cx.notify();
+                                    },
+                                ))
+                            }))
                             .child(
                                 pill("select-mode", "square-check", "Select", false, self.multi_select).on_click(cx.listener(
                                     |this, _: &ClickEvent, _, cx| {

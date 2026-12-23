@@ -379,6 +379,13 @@ impl Shell {
         }
     }
 
+    /// Switches the Installed page between the hidden wallpapers and the others.
+    pub(crate) fn show_hidden(&mut self, show: bool) {
+        self.view_hidden = show;
+        self.checked.clear();
+        self.selected = None;
+    }
+
     /// Reads the library again. Monitors and the selection follow their wallpapers by key,
     /// because library positions shift; a monitor whose wallpaper is gone stops.
     pub(crate) fn refresh_library(&mut self) {
