@@ -136,27 +136,6 @@ pub struct Settings {
     pub monitor_scaling: HashMap<String, Scaling>,
     /// Monitors that one wallpaper can be stretched across (`--screen-span`).
     pub display_groups: Vec<DisplayGroup>,
-    /// Set RGB hardware to the wallpaper's main color through OpenRGB's SDK server.
-    pub led_enabled: bool,
-    /// Where that server listens (OpenRGB's default is 127.0.0.1:6742).
-    pub led_host: String,
-    pub led_port: u16,
-    /// LEDs follow the screen edges in real time instead of one wallpaper color.
-    pub led_ambilight: bool,
-    /// The monitor Ambilight follows. Empty: the primary one.
-    pub led_monitor: String,
-    /// LEDs from the bottom left corner to the strip's first one.
-    pub led_offset: u16,
-    /// The strip goes counterclockwise.
-    pub led_reverse: bool,
-    /// Where each RGB device (by name) sits around the screen.
-    pub led_places: std::collections::BTreeMap<String, crate::types::led::Place>,
-    pub led_pattern: crate::types::led::KeyPattern,
-    pub led_mode: crate::types::led::Mode,
-    /// Color of the single mode and of the key brush, "#rrggbb".
-    pub led_color: String,
-    /// Per-key colors, such as {"W": "#ff0000"}.
-    pub led_keys: std::collections::BTreeMap<String, String>,
     /// How many wallpapers the compatibility scan tests at once (1 to 8).
     pub scan_workers: usize,
     /// A scan skips wallpapers that already have a result, unless they changed since.
@@ -202,18 +181,6 @@ impl Default for Settings {
             grid_size: GridSize::Medium,
             monitor_scaling: HashMap::new(),
             display_groups: Vec::new(),
-            led_enabled: false,
-            led_host: "127.0.0.1".to_string(),
-            led_port: 6742,
-            led_ambilight: false,
-            led_monitor: String::new(),
-            led_offset: 0,
-            led_reverse: false,
-            led_places: Default::default(),
-            led_pattern: Default::default(),
-            led_keys: Default::default(),
-            led_mode: Default::default(),
-            led_color: "#ff0000".to_string(),
             scan_workers: 3,
             scan_only_new: true,
             assets_dir: String::new(),

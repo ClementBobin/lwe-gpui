@@ -626,40 +626,6 @@ impl Shell {
         )
     }
 
-    fn led_card(&self, cx: &mut Context<Self>) -> Div {
-        let s = &self.settings;
-        let status = self.leds.as_ref().map(|leds| leds.status()).filter(|text| !text.is_empty());
-        let hint = div().text_xs().text_color(rgb(theme::muted())).child(format!(
-            "Needs OpenRGB with its SDK server started (Server tab). Server: {}:{} (led_host and led_port in settings.json). Ambilight needs the first switch on; the strip starts bottom left (led_offset moves it, led_monitor picks the screen).{}",
-            s.led_host,
-            s.led_port,
-            status.map_or(String::new(), |text| format!(" Last result: {text}.")),
-        ));
-        settings_card(
-            "lightbulb",
-            "LED hardware",
-            "RGB devices follow the wallpaper",
-            vec![
-                self.toggle_then("Sync LEDs with the wallpaper", s.led_enabled, |s| &mut s.led_enabled, Shell::resend_leds, cx),
-                self.toggle_then(
-                    "Ambilight: follow the screen in real time",
-                    s.led_ambilight,
-                    |s| &mut s.led_ambilight,
-                    Shell::resend_leds,
-                    cx,
-                ),
-                self.toggle_then(
-                    "Strip goes counterclockwise",
-                    s.led_reverse,
-                    |s| &mut s.led_reverse,
-                    Shell::resend_leds,
-                    cx,
-                ),
-                hint,
-            ],
-        )
-    }
-
     fn appearance_card(&self, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
         let theme_select = self.setting_select(
@@ -714,14 +680,14 @@ impl Shell {
                 .items_start()
                 .gap_4()
                 .child(column().child(self.general_card(window, cx)).child(self.compatibility_card(window, cx)).child(self.audio_card(cx)))
-                .child(column().child(self.display_card(cx)).child(self.led_card(cx)).child(self.appearance_card(cx)))
+                .child(column().child(self.display_card(cx)).child(self.appearance_card(cx)))
         } else {
             column()
                 .child(self.general_card(window, cx))
                 .child(self.compatibility_card(window, cx))
                 .child(self.audio_card(cx))
                 .child(self.display_card(cx))
-                .child(self.led_card(cx))
+                
                 .child(self.appearance_card(cx))
         };
 

@@ -30,16 +30,6 @@ src/
 To add a screen: create `src/views/<name>.rs` with an `impl Shell` method,
 declare it in `views/mod.rs`, and call it from `app.rs`.
 
-## Ambilight
-
-Settings → LED hardware: turn on **Sync LEDs with the wallpaper**, then **Ambilight**. About 20 times a
-second, each LED takes the color of the screen edge next to it. It follows what is on the screen,
-windows included. OpenRGB must run with its SDK server started.
-
-- Each device's LEDs are one loop, from the bottom left, clockwise. In `settings.json`, `led_offset`
-  moves the start and `led_monitor` picks the monitor (the primary one by default).
-- Works on X11, Hyprland, Sway and other wlroots compositors. Not on GNOME or KDE Wayland.
-
 ## Keyboard
 
 | Key | Does |
@@ -114,15 +104,6 @@ and a changed one is saved with the other per-wallpaper overrides in `overrides.
 the renderer as `--set-property name=value` (`1`/`0` for switches). A value equal to the author's
 default is not stored. Colors (presets, RGB sliders or hex), text, file and folder
 properties can be edited too, and properties hidden by the author's conditions are not shown.
-
-## LED hardware
-
-With **Sync LEDs with the wallpaper** on (Settings > LED hardware), every RGB device that OpenRGB
-controls is set to the main color of the wallpaper on the target monitor each time it changes.
-The color is the most vivid one of the preview image, at full brightness. Start OpenRGB with its
-SDK server (Server tab > Start Server); the address is `led_host` / `led_port` in `settings.json`
-(127.0.0.1:6742 by default). Devices without a direct mode are skipped. This is one static color,
-not a live match with the animation.
 
 ## Audio
 

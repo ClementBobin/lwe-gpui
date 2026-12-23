@@ -15,11 +15,10 @@ use gpui::{
 };
 
 use crate::{
-    system::ambilight::{Layout, Monitor},
     backend::Backend,
     config, library,
     system::{
-        autostart, displays, led::Leds, meta,
+        autostart, displays, meta,
         scan::{Scan, ScanItem},
         steam, steam_browse,
         tray::{Tray, TrayState},
@@ -123,9 +122,6 @@ pub struct Shell {
     pub(crate) spans: Vec<Vec<String>>,
     /// Displays page: the monitors picked for a new group.
     pub(crate) group_draft: Vec<String>,
-    /// The OpenRGB worker, started the first time it is needed, and what it was last asked for.
-    pub(crate) leds: Option<Leds>,
-    pub(crate) led_last: Option<String>,
     /// Renderers are frozen (tray: Pause). Any new apply or Stop ends it.
     pub(crate) paused: bool,
     /// `None` when the desktop has no system tray.
@@ -317,8 +313,6 @@ impl Shell {
             last: config::load("last.json"),
             paused: false,
             spans: Vec::new(),
-            leds: None,
-            led_last: None,
             group_draft: Vec::new(),
             tray,
             workshop: WorkshopState::default(),
@@ -968,67 +962,6 @@ impl Shell {
         let name = self.target_name();
         self.active = self.screens.iter().find(|(screen, _)| *screen == name).map(|&(_, wallpaper)| wallpaper);
         self.active_display = self.active.map(|_| self.target);
-        self.sync_leds();
-    }
-
-    fn device_config(&self) -> crate::types::led::DeviceConfig {
-        let s = &self.settings;
-        crate::types::led::DeviceConfig { places: s.led_places.clone(), pattern: s.led_pattern, mode: s.led_mode, color: s.led_color.clone(), keys: s.led_keys.clone() }
-    }
-
-    /// Starts Ambilight, or restarts it when the monitor or the layout changed.
-    fn follow_screen(&mut self) {
-        let chosen = self.displays.iter().find(|display| display.name == self.settings.led_monitor);
-        let Some(display) = chosen.or_else(|| self.displays.iter().find(|d| d.primary)).or(self.displays.first()) else {
-            return;
-        };
-        let monitor = Monitor {
-            name: display.name.clone(),
-            x: display.x,
-            y: display.y,
-            width: display.width,
-            height: display.height,
-        };
-        let layout = Layout { offset: self.settings.led_offset, reverse: self.settings.led_reverse };
-        let (host, port) = (self.settings.led_host.clone(), self.settings.led_port);
-        let config = self.device_config();
-        let asked = format!("{monitor:?}|{layout:?}|{host}:{port}|{config:?}");
-        if self.led_last.as_ref() != Some(&asked) {
-            self.led_last = Some(asked);
-            self.leds.get_or_insert_with(Leds::start).follow(&host, port, monitor, layout, config);
-        }
-    }
-
-    /// Sets the RGB hardware to the color of the wallpaper on the target monitor, when that
-    /// changed since the last time. Does nothing while "Sync LEDs" is off.
-    pub(crate) fn sync_leds(&mut self) {
-        if !self.settings.led_enabled {
-            return;
-        }
-        if self.settings.led_ambilight {
-            self.follow_screen();
-            return;
-        }
-        let Some(wallpaper) = self.active.and_then(|i| self.library.get(i)) else { return };
-        let Some(preview) = wallpaper.preview.clone() else { return };
-        let (host, port) = (self.settings.led_host.clone(), self.settings.led_port);
-        let asked = format!("{}|{host}:{port}", wallpaper.key());
-        if self.led_last.as_ref() == Some(&asked) {
-            return;
-        }
-        self.led_last = Some(asked);
-        let config = self.device_config();
-        self.leds.get_or_insert_with(Leds::start).send(&host, port, preview, config);
-    }
-
-    /// Sends the current wallpaper's color again (after the switch in Settings was flipped).
-    pub(crate) fn resend_leds(&mut self) {
-        self.led_last = None;
-        // Ends Ambilight when it, or LED sync, was just switched off.
-        if let Some(leds) = &self.leds {
-            leds.stop();
-        }
-        self.sync_leds();
     }
 
     /// What each monitor should play: `(monitor, wallpaper, silent)`. See `audio::plan`.

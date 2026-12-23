@@ -440,7 +440,6 @@ impl Shell {
             .child(layout)
             .child(self.apply_card(cx))
             .children((self.displays.len() >= 2).then(|| self.groups_card(cx)))
-            .child(self.led_editor_card(cx))
             .child(div().text_lg().font_weight(FontWeight::BOLD).child("Display Settings"))
             .children(rows)
     }
