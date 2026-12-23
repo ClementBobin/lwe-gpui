@@ -13,7 +13,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use steamworks::{AppIDs, AppId, Client, SteamId, UGCQueryType, UGCStatisticType, UGCType};
+use steamworks::{AppIDs, AppId, Client, PublishedFileId, QueryHandle, SteamId, UGCQueryType, UGCStatisticType, UGCType};
 
 use crate::library::APP_ID;
 use crate::types::{QueryKind, Rating, WorkshopItem};
@@ -35,6 +35,8 @@ pub enum Request {
         page: u32,
     },
     Creator(u64),
+    /// The details of one item.
+    Item(u64),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -180,6 +182,12 @@ pub fn helper() {
                 query(&client, query_type, &text, &tags, trend_days, page).unwrap_or_else(Reply::Failed)
             }
             Ok(Request::Creator(id)) => creator(&client, id),
+            Ok(Request::Item(id)) => client
+                .ugc()
+                .query_item(PublishedFileId(id))
+                .map_err(|error| error.to_string())
+                .and_then(|query| fetch(&client, query))
+                .unwrap_or_else(Reply::Failed),
             Err(error) => Reply::Failed(format!("Bad request: {error}")),
         };
         say(&reply);
@@ -219,6 +227,11 @@ fn query(
     if !text.is_empty() {
         query = query.set_search_text(text);
     }
+    fetch(client, query)
+}
+
+/// Runs a query and waits for its answer.
+fn fetch(client: &Client, query: QueryHandle) -> Result<Reply, String> {
     let (sender, answer) = mpsc::channel();
     query.fetch(move |result| {
         let reply = result.map_err(|error| format!("Steam request failed: {error}")).map(|results| {

@@ -103,6 +103,19 @@ pub fn search(query: &Query, filters: &Filters) -> Result<Found, String> {
     Ok(Found { items: found.into_iter().map(|(item, _)| item).collect(), total })
 }
 
+/// What Steam knows about one item. Blocking.
+pub fn item(id: &str) -> Result<WorkshopItem, String> {
+    let steam_id = id.parse().map_err(|_| "Invalid item id".to_string())?;
+    match steam_browse::ask(Request::Item(steam_id)) {
+        Reply::Found { items, .. } => {
+            let found = items.into_iter().map(|(item, _)| item).find(|item| item.id == id);
+            found.ok_or_else(|| "Steam does not know this item".into())
+        }
+        Reply::Failed(error) => Err(error),
+        Reply::Creator { .. } => Err("Unexpected reply from Steam".into()),
+    }
+}
+
 /// Name and picture of an author. Blocking.
 pub fn creator(id: &str) -> Result<Creator, String> {
     let steam_id = id.parse().map_err(|_| "Invalid Steam id".to_string())?;

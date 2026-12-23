@@ -5,18 +5,21 @@ use gpui::{
 
 use crate::{
     app::{ApplyTarget, Shell},
-    system::{meta::format_size, steam, workshop},
+    system::{steam, workshop},
     theme,
     types::{
-        AgeRating, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, FilterGroup, KINDS, Rating, SectionState,
+        AgeRating, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, FilterGroup, KINDS, SectionState,
         WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopItem, WorkshopMode, WorkshopSort, kind_label, normalize,
     },
     ui::{
-        button, close_button, edit_text, fact_icon, heading, icon, icon_button, picture, primary_button, tag_chips,
+        button, close_button, edit_text, heading, icon, icon_button, picture, primary_button, tag_chips,
         text_field,
         tooltip,
     },
-    views::filters::{FilterOption, FilterSection},
+    views::{
+        card,
+        filters::{FilterOption, FilterSection},
+    },
 };
 
 /// Height of a section's title line.
@@ -45,41 +48,6 @@ fn page_numbers(current: usize, last: usize) -> Vec<Option<usize>> {
         before = page;
     }
     out
-}
-
-/// Five stars, filled to the tenth of a star, with the number and the vote count.
-fn rating_row(rating: Option<Rating>) -> Div {
-    const SIZE: f32 = 16.;
-    let stars = rating.map_or(0., Rating::stars);
-    let row = (0..5).map(move |i| {
-        let fill = (stars - i as f32).clamp(0., 1.);
-        div()
-            .relative()
-            .size(px(SIZE))
-            .flex_none()
-            .child(icon("star", SIZE, theme::muted()))
-            // The filled star is cut off at the fraction this star stands for.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .h(px(SIZE))
-                    .w(px(SIZE * fill))
-                    .overflow_hidden()
-                    .child(icon("star-filled", SIZE, theme::accent())),
-            )
-    });
-    let label = match rating {
-        Some(rating) => format!("{stars:.1} / 5 ({} vote{})", rating.votes, if rating.votes == 1 { "" } else { "s" }),
-        None => "Not rated".to_string(),
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().flex().children(row))
-        .child(div().text_xs().text_color(rgb(theme::muted())).child(label))
 }
 
 impl Shell {
@@ -376,23 +344,14 @@ impl Shell {
     fn workshop_details(&self, item: WorkshopItem, cx: &mut Context<Self>) -> Stateful<Div> {
         let installed_at = self.library.iter().position(|w| w.key() == item.id);
         let downloading = self.workshop.downloading.as_deref() == Some(item.id.as_str());
-        let description: String = item.description.chars().take(300).collect();
         let animate = self.settings.animate_previews;
 
-        let cover = div()
-            .h(px(theme::DETAILS_WIDTH - 32.))
-            .flex_none()
-            .rounded_xl()
-            .overflow_hidden()
-            .child(picture(item.preview.as_deref(), 0, animate));
-
-        let title = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child(item.title.clone()))
-            .child(rating_row(item.rating))
-            .children((!item.creator.is_empty()).then(|| self.creator_row(item.creator.clone(), cx)));
+        let cover = card::cover(picture(item.preview.as_deref(), 0, animate));
+        let title = card::title_block(
+            item.title.clone(),
+            Some(card::rating_row(item.rating).into_any_element()),
+            (!item.creator.is_empty()).then(|| self.creator_row(item.creator.clone(), cx).into_any_element()),
+        );
 
         // Once downloaded the wallpaper can be applied from here (to one monitor or all).
         // Before that: Subscribe, and a steamcmd download when a Steam user is set.
@@ -440,88 +399,25 @@ impl Shell {
             None => div().flex().gap_1().child(subscribe).children(download).child(open_in_steam).into_any_element(),
         };
 
-        let facts = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(fact_icon("layers", "Type", item.kind().unwrap_or_else(|| "N/A".to_string())))
-            .child(fact_icon("monitor", "Resolution", item.resolution().unwrap_or("N/A").to_string()))
-            .child(fact_icon("users", "Subscribers", item.subscribers.to_string()))
-            .child(fact_icon(
-                "hard-drive",
-                "Size",
-                if item.size > 0 { format_size(item.size) } else { "N/A".to_string() },
-            ));
+        let facts = card::facts(
+            item.kind().unwrap_or_else(|| "N/A".to_string()),
+            item.resolution().unwrap_or("N/A").to_string(),
+            Some(item.subscribers),
+            item.size,
+        );
 
         let close = close_button("close-workshop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.workshop.selected = None;
             cx.notify();
         }));
 
-        div()
-            .id("workshop-details")
-            .relative()
-            .w(px(theme::DETAILS_WIDTH))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::card()))
-            .border_l_1()
-            .border_color(rgb(theme::line()))
-            .child(
-                div()
-                    .id("workshop-details-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .p_4()
-                    .child(cover)
-                    .child(title)
-                    .child(action)
-                    .children(self.steam_line())
-                    .child(div().h(px(1.)).w_full().flex_none().bg(rgb(theme::line())))
-                    .child(facts)
-                    .children(tag_chips(item.tags.clone()))
-                    .children((!description.is_empty()).then(|| {
-                        div().text_xs().text_color(rgb(theme::muted())).child(description)
-                    })),
-            )
-            .child(close)
-    }
-
-    /// The author's picture and name; a click opens the profile in Steam.
-    fn creator_row(&self, id: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        let found = self.workshop.creators.get(&id);
-        let creator = found.and_then(Option::as_ref);
-        let name = match (creator, found) {
-            (Some(creator), _) => creator.name.clone(),
-            (None, Some(_)) => "Loading...".to_string(),
-            (None, None) => id.clone(),
-        };
-        let avatar = creator.and_then(|creator| creator.avatar.clone()).map(|path| {
-            div().size(px(24.)).flex_none().rounded_full().overflow_hidden().child(picture(Some(&path), 1, false))
-        });
-        div()
-            .id("workshop-creator")
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_color(rgb(theme::muted()))
-            .cursor_pointer()
-            .hover(|style| style.text_color(rgb(theme::fg())))
-            .children(avatar)
-            .child(div().min_w_0().truncate().child(format!("by {name}")))
-            .child(icon("external-link", 12., theme::muted()))
-            .tooltip(tooltip("Open the creator's profile in Steam"))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Err(error) = workshop::open_profile(&id) {
-                    this.steam_note = error;
-                    cx.notify();
-                }
-            }))
+        let mut content = vec![cover.into_any_element(), title.into_any_element(), action];
+        content.extend(self.steam_line().map(IntoElement::into_any_element));
+        content.push(card::divider().into_any_element());
+        content.push(facts.into_any_element());
+        content.extend(tag_chips(item.tags.clone()).map(IntoElement::into_any_element));
+        content.extend(card::description(&item.description).map(IntoElement::into_any_element));
+        card::panel("workshop-details", content, close)
     }
 
     /// "Unsubscribe", which asks to be pressed twice.

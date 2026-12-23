@@ -4,22 +4,17 @@ use gpui::{
 };
 
 use crate::{
+    views::card,
     config,
-    system::steam,
+    system::{steam, workshop},
     app::{ApplyTarget, DetailsMenu, Shell},
-    system::meta::format_size,
     theme,
     types::{
         Compat, Scaling, WallpaperOverride,
         properties::{Kind, Property, bool_text, color_hex, color_text, number_text, parse_color},
     },
-    ui::{artwork, close_button, fact_icon, icon, row, row_with, edit_text, stepper, switch, tag_chips, text_field, tooltip},
+    ui::{artwork, button, close_button, icon, icon_button, row, row_with, edit_text, stepper, switch, tag_chips, text_field, tooltip},
 };
-
-/// A divider line between the blocks of the panel.
-fn divider() -> Div {
-    div().h(px(1.)).w_full().flex_none().bg(rgb(theme::line()))
-}
 
 /// A bordered selector button that opens an inline list.
 fn select(id: impl Into<ElementId>, open: bool, content: Div) -> Stateful<Div> {
@@ -70,13 +65,7 @@ impl Shell {
         let meta = self.meta.get(&key);
         let playing_anywhere = self.screens.iter().any(|&(_, w)| w == index);
 
-        let cover = div()
-            .relative()
-            .h(px(theme::DETAILS_WIDTH - 32.))
-            .flex_none()
-            .rounded_xl()
-            .overflow_hidden()
-            .child(artwork(wallpaper, index, self.settings.animate_previews));
+        let cover = card::cover(artwork(wallpaper, index, self.settings.animate_previews));
 
         // Outside the scrolling part, so it stays put whatever the scroll position.
         let close = close_button("close").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -88,11 +77,40 @@ impl Shell {
             cx.notify();
         }));
 
-        let title = div()
-            .flex()
-            .flex_col()
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child(wallpaper.title.clone()))
-            .child(div().text_color(rgb(theme::muted())).child(format!("by {}", wallpaper.author)));
+        // What Steam knows about it (rating, author, subscribers), once it has answered.
+        let info = self.workshop.installed.get(&key);
+        let details = info.and_then(Option::as_ref);
+        let rating = details.map(|item| card::rating_row(item.rating).into_any_element());
+        let author = match details.filter(|item| !item.creator.is_empty()) {
+            Some(item) => self.creator_row(item.creator.clone(), cx).into_any_element(),
+            None => div().text_color(rgb(theme::muted())).child(format!("by {}", wallpaper.author)).into_any_element(),
+        };
+        let title = card::title_block(wallpaper.title.clone(), rating, Some(author));
+
+        // Offline until asked: the panel shows the local files only.
+        let loading = matches!(info, Some(None));
+        let load_info = (loading || self.can_load_installed_info(&key)).then(|| {
+            let id = key.clone();
+            let label = if loading { "Loading Steam info..." } else { "Load Steam info" };
+            button("load-steam-info", label, false).justify_center().on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| this.load_installed_info(id.clone(), cx),
+            ))
+        });
+
+        let open_in_steam = steam::is_item_id(&key).then(|| {
+            let id = key.clone();
+            icon_button("open-in-steam", "external-link")
+                .border_1()
+                .border_color(rgb(theme::line()))
+                .tooltip(tooltip("Open in Steam"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.steam_note = match workshop::open_in_steam(&id) {
+                        Ok(()) => "Opened in Steam.".to_string(),
+                        Err(error) => error,
+                    };
+                    cx.notify();
+                }))
+        });
 
         // Uninstall: the first press arms it (the icon turns red), the second one deletes the folder.
         // Placeholder wallpapers have no folder, so they get no button.
@@ -151,7 +169,7 @@ impl Shell {
                 }
             }));
 
-        // Apply with its monitor chevron, Stop, Hide and Uninstall.
+        // Apply with its monitor chevron, Stop, Hide, Open in Steam and Uninstall.
         let apply_row = div()
             .flex()
             .gap_1()
@@ -181,6 +199,7 @@ impl Shell {
                     })),
             )
             .child(hide)
+            .children(open_in_steam)
             .children(uninstall);
 
         // Type / Resolution / Size.
@@ -191,15 +210,12 @@ impl Shell {
         let resolution = meta
             .and_then(|m| m.resolution)
             .map_or("N/A".to_string(), |(width, height)| format!("{width}x{height}"));
-        let mut facts = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(fact_icon("layers", "Type", kind))
-            .child(fact_icon("monitor", "Resolution", resolution));
-        if let Some(size) = meta.map(|m| m.size_bytes).filter(|&b| b > 0) {
-            facts = facts.child(fact_icon("hard-drive", "Size", format_size(size)));
-        }
+        let facts = card::facts(
+            kind,
+            resolution,
+            details.map(|item| item.subscribers),
+            meta.map_or(0, |m| m.size_bytes),
+        );
 
         // Tags as chips.
         let tags_block =
@@ -214,41 +230,23 @@ impl Shell {
             && wallpaper.dir.as_ref().is_some_and(|dir| !dir.starts_with(config::data_dir()));
         let unsubscribe = subscribed.then(|| self.unsubscribe_button(key.clone(), cx));
 
-        div()
-            .id("details-panel")
-            .relative()
-            .w(px(theme::DETAILS_WIDTH))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::card()))
-            .border_l_1()
-            .border_color(rgb(theme::line()))
-            .child(
-                div()
-                    .id("details-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .p_4()
-                    .child(cover)
-                    .child(title)
-                    .child(apply_row)
-                    .children(unsubscribe)
-                    .children(self.steam_line())
-                    .child(divider())
-                    .child(facts)
-                    .children(tags_block)
-                    .child(divider())
-                    .child(compat_block)
-                    .child(divider())
-                    .child(settings_block)
-                    .children(properties_block.map(|block| div().flex().flex_col().gap_3().child(divider()).child(block))),
-            )
-            .child(close)
+        let mut content = vec![cover.into_any_element(), title.into_any_element(), apply_row.into_any_element()];
+        content.extend(load_info.map(IntoElement::into_any_element));
+        content.extend(unsubscribe.map(IntoElement::into_any_element));
+        content.extend(self.steam_line().map(IntoElement::into_any_element));
+        content.push(card::divider().into_any_element());
+        content.push(facts.into_any_element());
+        content.extend(tags_block.map(IntoElement::into_any_element));
+        content.extend(details.and_then(|item| card::description(&item.description)).map(IntoElement::into_any_element));
+        content.push(card::divider().into_any_element());
+        content.push(compat_block.into_any_element());
+        content.push(card::divider().into_any_element());
+        content.push(settings_block.into_any_element());
+        if let Some(block) = properties_block {
+            content.push(card::divider().into_any_element());
+            content.push(block.into_any_element());
+        }
+        card::panel("details-panel", content, close)
     }
 
     /// The Compatibility row: a status selector and, for automatic results, what was found.

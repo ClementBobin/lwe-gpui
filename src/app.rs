@@ -789,6 +789,51 @@ impl Shell {
         .detach();
     }
 
+    /// Whether there is still something to ask Steam about an installed wallpaper.
+    pub(crate) fn can_load_installed_info(&self, id: &str) -> bool {
+        steam::is_item_id(id)
+            && match self.workshop.installed.get(id) {
+                None => true,
+                Some(None) => false,
+                // The author's lookup may have failed.
+                Some(Some(item)) => !item.creator.is_empty() && !self.workshop.creators.contains_key(&item.creator),
+            }
+    }
+
+    /// Asks Steam about an installed wallpaper and its author, when the person presses
+    /// "Load Steam info". Nothing goes to Steam before that.
+    pub(crate) fn load_installed_info(&mut self, id: String, cx: &mut Context<Self>) {
+        if !self.can_load_installed_info(&id) {
+            return;
+        }
+        self.steam_note.clear();
+        if let Some(Some(item)) = self.workshop.installed.get(&id) {
+            self.load_creator(item.creator.clone(), cx);
+            cx.notify();
+            return;
+        }
+        self.workshop.installed.insert(id.clone(), None);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let wanted = id.clone();
+            let found = cx.background_executor().spawn(async move { workshop::item(&wanted) }).await;
+            let _ = this.update(cx, |shell, cx| {
+                match found {
+                    Ok(item) => {
+                        shell.load_creator(item.creator.clone(), cx);
+                        shell.workshop.installed.insert(id, Some(item));
+                    }
+                    Err(error) => {
+                        shell.workshop.installed.remove(&id);
+                        shell.steam_note = error;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Looks up an author's name and picture once; a failed request is tried again next time.
     pub(crate) fn load_creator(&mut self, id: String, cx: &mut Context<Self>) {
         if id.is_empty() || self.workshop.creators.contains_key(&id) {

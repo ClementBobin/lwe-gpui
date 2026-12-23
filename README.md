@@ -67,6 +67,8 @@ one of them stops all of them. The span uses the scaling of its first monitor. T
   helper closes (45 seconds after the last request), or as soon as all downloads and unsubscribes are done. Pages hold 50 items.
   Preview images and avatars are cached in `~/.cache/lwe-gpui`.
 - **Details** show the star rating, the download size and the creator (click to open the profile in Steam).
+- **Installed details** are offline. **Load Steam info** adds the rating, creator, subscribers and
+  description from Steam.
 - **Subscribe / Unsubscribe** use the Steamworks SDK. Steam must be running, with an account that owns
   Wallpaper Engine. **Subscribe** (Workshop details) downloads the wallpaper and adds it to Installed.
   **Unsubscribe** (details panel) asks for a second click.

@@ -2,6 +2,7 @@
 
 mod apply;
 mod audio;
+mod card;
 mod details;
 mod displays;
 mod filters;

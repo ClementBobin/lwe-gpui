@@ -199,6 +199,8 @@ pub struct WorkshopState {
     pub loading: bool,
     pub error: Option<String>,
     pub selected: Option<WorkshopItem>,
+    /// What Steam says about installed wallpapers, by id. `None` while the request is running.
+    pub installed: HashMap<String, Option<WorkshopItem>>,
     /// Authors looked up so far, by Steam id. `None` while the request is running.
     pub creators: HashMap<String, Option<Creator>>,
     /// Count searches, so a slow old reply cannot replace a newer one.
@@ -228,6 +230,7 @@ impl Default for WorkshopState {
             error: None,
             selected: None,
             creators: HashMap::new(),
+            installed: HashMap::new(),
             request: 0,
             discover_request: 0,
             downloading: None,
