@@ -30,6 +30,19 @@ src/
 To add a screen: create `src/views/<name>.rs` with an `impl Shell` method,
 declare it in `views/mod.rs`, and call it from `app.rs`.
 
+## Keyboard
+
+| Key | Does |
+|---|---|
+| Tab / Shift+Tab | Next / previous control |
+| Enter or Space | Press the focused control |
+| Arrows, Home, End | Move in the wallpaper grids |
+| Left / Right | Move a focused slider |
+| PageUp / PageDown | Scroll the details panel, Workshop or Settings |
+| Ctrl+1 … Ctrl+5 | Installed, Workshop, Playlists, Displays, Settings |
+| Ctrl+F | Search the Installed page |
+| Esc | Close the menu, window, panel or selection |
+
 ## Running a wallpaper
 
 Apply starts `linux-wallpaperengine` (it must be on your PATH) on the monitor chosen

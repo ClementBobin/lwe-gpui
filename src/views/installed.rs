@@ -1,6 +1,7 @@
+use crate::ui::keyboard::grid_move;
 use gpui::{
     ClickEvent, Context, Div, FontWeight, KeyDownEvent, Stateful, Window, div, hsla, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb, uniform_list,
+    linear_gradient, prelude::*, px, rgb, uniform_list, ScrollStrategy,
 };
 
 use std::collections::HashMap;
@@ -18,7 +19,7 @@ use crate::{
 
 impl Shell {
     /// One square wallpaper tile in the grid, `side` px wide.
-    fn card(&self, index: usize, side: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn card(&self, index: usize, side: f32, cursor: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let wallpaper = &self.library[index];
         let selected = self.selected == Some(index);
         let hidden = self.hidden.contains(&wallpaper.key());
@@ -38,7 +39,13 @@ impl Shell {
             .rounded_xl()
             .overflow_hidden()
             .border_2()
-            .border_color(if selected || ticked { rgb(theme::accent()).into() } else { hsla(0., 0., 0., 0.) })
+            .border_color(if cursor {
+                rgb(theme::fg()).into()
+            } else if selected || ticked {
+                rgb(theme::accent()).into()
+            } else {
+                hsla(0., 0., 0., 0.)
+            })
             .opacity(if hidden { 0.55 } else { 1. })
             .cursor_pointer()
             .child(artwork(wallpaper, index, self.settings.animate_previews))
@@ -106,16 +113,40 @@ impl Shell {
                     .border_color(hsla(0., 0., 0., 0.5))
             }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if this.multi_select {
-                    let key = this.library[index].key();
-                    if !this.checked.remove(&key) {
-                        this.checked.insert(key);
-                    }
-                } else {
-                    this.select(index);
-                }
+                this.open_card(index);
                 cx.notify();
             }))
+    }
+
+    /// A click or Enter on a tile: ticks it in Select mode, else shows its details.
+    fn open_card(&mut self, index: usize) {
+        if self.multi_select {
+            let key = self.library[index].key();
+            if !self.checked.remove(&key) {
+                self.checked.insert(key);
+            }
+        } else {
+            self.select(index);
+        }
+    }
+
+    /// Arrows, Home and End move in the grid; Enter or Space opens the tile.
+    fn on_grid_key(&mut self, key: &str, shown: &[usize], columns: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = shown.len().checked_sub(1) else { return };
+        let at = self.grid_cursor.min(last);
+        if let Some(next) = grid_move(key, at, columns, shown.len()) {
+            self.grid_cursor = next;
+            self.grid_scroll.scroll_to_item(next / columns.max(1), ScrollStrategy::Nearest);
+        } else if key == "enter" || key == "space" {
+            self.open_card(shown[at]);
+            if !self.multi_select {
+                window.focus(&self.details_focus, cx);
+            }
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// "3840x2160", or "Unknown" until the size has been read (or when there is no image or video).
@@ -347,6 +378,8 @@ impl Shell {
             cx,
         );
 
+        let (count, keys_shown) = (shown.len(), shown.clone());
+
         div()
             .size_full()
             .flex()
@@ -396,29 +429,43 @@ impl Shell {
             .children(self.multi_select.then(|| self.selection_bar(&shown_keys, cx)))
             .children(self.steam_line().map(|line| line.flex().justify_center()))
             .child(
-                // Only the visible rows are built, so large libraries stay cheap.
-                uniform_list(
-                    "grid",
-                    rows,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .map(|row| {
-                                let cards: Vec<_> = shown
-                                    .iter()
-                                    .skip(row * columns)
-                                    .take(columns)
-                                    .map(|&i| this.card(i, side, cx))
-                                    .collect();
-                                div()
-                                    .h(px(row_height))
-                                    .flex()
-                                    .gap(px(theme::GAP))
-                                    .children(cards)
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1(),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .track_focus(&self.grid_focus)
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        this.on_grid_key(&event.keystroke.key, &keys_shown, columns, window, cx);
+                    }))
+                    .child(
+                        // Only the visible rows are built, so large libraries stay cheap.
+                        uniform_list(
+                            "grid",
+                            rows,
+                            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                                let cursor = this.grid_focus.is_focused(window).then(|| this.grid_cursor.min(count.saturating_sub(1)));
+                                range
+                                    .map(|row| {
+                                        let cards: Vec<_> = shown
+                                            .iter()
+                                            .skip(row * columns)
+                                            .take(columns)
+                                            .enumerate()
+                                            .map(|(column, &i)| this.card(i, side, cursor == Some(row * columns + column), cx))
+                                            .collect();
+                                        div()
+                                            .h(px(row_height))
+                                            .flex()
+                                            .gap(px(theme::GAP))
+                                            .children(cards)
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.grid_scroll)
+                        .flex_1(),
+                    ),
             )
     }
 }

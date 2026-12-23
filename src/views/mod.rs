@@ -8,6 +8,7 @@ mod displays;
 mod filters;
 mod logs;
 mod installed;
+mod keys;
 mod playlist_editor;
 mod playlists;
 mod settings;

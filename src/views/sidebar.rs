@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, div, prelude::*, px, rgb};
 
 use crate::{
@@ -36,6 +37,7 @@ impl Shell {
                 let active = self.page == page;
                 div()
                     .id(("page", i))
+                    .keyboard()
                     .size(px(34.))
                     .flex()
                     .items_center()
@@ -46,16 +48,7 @@ impl Shell {
                     .hover(|style| style.bg(rgb(theme::raised())))
                     .child(icon(page.icon(), 17., if active { theme::accent() } else { theme::muted() }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.page = page;
-                        this.popup = None;
-                        // The hidden view does not stay open behind your back.
-                        if this.view_hidden {
-                            this.show_hidden(false);
-                        }
-                        if page == Page::Workshop && !this.workshop.loaded {
-                            this.fetch_workshop(cx);
-                        }
-                        cx.notify();
+                        this.go_to(page, cx);
                     }))
             }))
     }

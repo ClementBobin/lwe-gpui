@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, hsla, prelude::*, px, rgb};
 
 use crate::{
@@ -45,6 +46,7 @@ impl Shell {
                 let name = display.name.clone();
                 div()
                     .id(("monitor", i))
+                    .keyboard()
                     .absolute()
                     .left(px((display.x - min_x) as f32 * scale + TILE_GAP / 2.))
                     .top(px((display.y - min_y) as f32 * scale + TILE_GAP / 2.))
@@ -349,6 +351,7 @@ impl Shell {
                     .child(
                         div()
                             .id(("display-info", i))
+                            .keyboard()
                             .size(px(28.))
                             .flex_none()
                             .flex()

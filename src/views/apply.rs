@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, div, prelude::*, px, rgb};
 
 use crate::{
@@ -19,6 +20,7 @@ impl Shell {
         div().flex().child(
             div()
                 .id((id, number))
+                .keyboard()
                 .flex_1()
                 .h(px(32.))
                 .px_4()

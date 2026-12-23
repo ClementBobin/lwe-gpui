@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{
     ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, PathPromptOptions, Stateful, Window, div, prelude::*,
     px, rgb,
@@ -20,6 +21,7 @@ use crate::{
 fn select(id: impl Into<ElementId>, open: bool, content: Div) -> Stateful<Div> {
     div()
         .id(id)
+        .keyboard()
         .flex()
         .items_center()
         .gap_2()
@@ -39,6 +41,7 @@ fn select(id: impl Into<ElementId>, open: bool, content: Div) -> Stateful<Div> {
 fn option(id: (&'static str, usize), selected: bool, content: Div) -> Stateful<Div> {
     div()
         .id(id)
+        .keyboard()
         .flex()
         .items_center()
         .justify_between()
@@ -118,6 +121,7 @@ impl Shell {
         let uninstall = wallpaper.dir.is_some().then(|| {
             div()
                 .id("uninstall")
+                .keyboard()
                 .size(px(32.))
                 .flex_none()
                 .flex()
@@ -148,6 +152,7 @@ impl Shell {
         let is_hidden = self.hidden.contains(&key);
         let hide = div()
             .id("hide")
+            .keyboard()
             .size(px(32.))
             .flex_none()
             .flex()
@@ -177,6 +182,7 @@ impl Shell {
             .child(
                 div()
                     .id("stop")
+                    .keyboard()
                     .size(px(32.))
                     .flex_none()
                     .flex()
@@ -246,7 +252,7 @@ impl Shell {
             content.push(card::divider().into_any_element());
             content.push(block.into_any_element());
         }
-        card::panel("details-panel", content, close)
+        card::panel("details-panel", content, close, &self.details_focus, &self.details_scroll)
     }
 
     /// The Compatibility row: a status selector and, for automatic results, what was found.
@@ -329,6 +335,7 @@ impl Shell {
         }
         let header = div()
             .id("properties-toggle")
+            .keyboard()
             .flex()
             .items_center()
             .justify_between()
@@ -368,6 +375,7 @@ impl Shell {
             let key = key.to_string();
             div()
                 .id("reset-properties")
+                .keyboard()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -537,6 +545,7 @@ impl Shell {
                     let channels = [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xff) / 255.);
                     div()
                         .id(("property-preset", j))
+                        .keyboard_outline()
                         .size(px(20.))
                         .rounded_full()
                         .border_1()
@@ -669,6 +678,7 @@ impl Shell {
 
         let header = div()
             .id("settings-toggle")
+            .keyboard()
             .flex()
             .items_center()
             .justify_between()
@@ -767,6 +777,7 @@ impl Shell {
             let key = key.to_string();
             div()
                 .id("reset-overrides")
+                .keyboard()
                 .flex()
                 .items_center()
                 .justify_center()

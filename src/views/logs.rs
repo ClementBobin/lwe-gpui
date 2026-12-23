@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, ClipboardItem, Context, Div, FontWeight, Stateful, div, hsla, prelude::*, px, rgb};
 
 use crate::{
@@ -62,6 +63,8 @@ impl Shell {
 
         let panel = div()
             .id("logs-panel")
+            .track_focus(&self.popup_focus)
+            .tab_group()
             .w(px(860.))
             .max_w_full()
             .flex()
@@ -106,6 +109,7 @@ impl Shell {
                 div().flex().justify_end().child(
                     div()
                         .id("copy-logs")
+                        .keyboard()
                         .flex()
                         .items_center()
                         .gap_2()

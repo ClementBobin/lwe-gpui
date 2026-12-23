@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui::{
-    ScrollHandle,
+    ScrollHandle, UniformListScrollHandle, WindowId,
     ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, WindowAppearance, deferred, div, linear_color_stop,
     linear_gradient, point, prelude::*, px, rgb,
 };
@@ -132,6 +132,24 @@ pub struct Shell {
     pub(crate) workshop: WorkshopState,
     /// Scroll position of the Workshop page (the previews in view are what get drawn).
     pub(crate) workshop_scroll: ScrollHandle,
+    pub(crate) settings_scroll: ScrollHandle,
+    pub(crate) details_scroll: ScrollHandle,
+    /// Holds the focus when nothing else does, so the window keys always work.
+    pub(crate) root_focus: FocusHandle,
+    /// The open menu or log window.
+    pub(crate) popup_focus: FocusHandle,
+    pub(crate) details_focus: FocusHandle,
+    /// The wallpaper grid is one Tab stop; the arrows move `grid_cursor` inside it.
+    pub(crate) grid_focus: FocusHandle,
+    pub(crate) grid_cursor: usize,
+    pub(crate) grid_scroll: UniformListScrollHandle,
+    pub(crate) pick_focus: FocusHandle,
+    pub(crate) pick_cursor: usize,
+    pub(crate) pick_scroll: UniformListScrollHandle,
+    /// The window the focus was set up in (a new one opens from the tray).
+    focus_window: Option<WindowId>,
+    /// What had the focus before a menu or the log window opened.
+    focus_before_popup: Option<Option<FocusHandle>>,
     /// Focus of the playlist name field and of the Workshop search field.
     pub(crate) name_focus: FocusHandle,
     pub(crate) search_focus: FocusHandle,
@@ -304,6 +322,19 @@ impl Shell {
             tray,
             workshop: WorkshopState::default(),
             workshop_scroll: ScrollHandle::new(),
+            settings_scroll: ScrollHandle::new(),
+            details_scroll: ScrollHandle::new(),
+            root_focus: cx.focus_handle(),
+            popup_focus: cx.focus_handle(),
+            details_focus: cx.focus_handle(),
+            grid_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            grid_cursor: 0,
+            grid_scroll: UniformListScrollHandle::new(),
+            pick_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            pick_cursor: 0,
+            pick_scroll: UniformListScrollHandle::new(),
+            focus_window: None,
+            focus_before_popup: None,
             name_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
             property_focus: cx.focus_handle(),
@@ -1608,6 +1639,25 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// Keeps the focus somewhere useful: on the window at start and when the focused element
+    /// disappears, and back where it was once a menu closes.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = window.window_handle().window_id();
+        if self.focus_window != Some(id) {
+            self.focus_window = Some(id);
+            window.focus(&self.root_focus, cx);
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.root_focus, cx)).detach();
+        }
+        let menu_open = self.popup.is_some() || self.show_logs;
+        if menu_open && self.focus_before_popup.is_none() {
+            self.focus_before_popup = Some(window.focused(cx));
+        } else if !menu_open && let Some(Some(before)) = self.focus_before_popup.take() {
+            window.focus(&before, cx);
+        }
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The palette for this frame. "System" follows the desktop, and the window redraws when it changes.
@@ -1617,6 +1667,7 @@ impl Render for Shell {
             ThemeMode::System => matches!(window.appearance(), WindowAppearance::Light | WindowAppearance::VibrantLight),
         };
         theme::set_light(light);
+        self.keep_focus(window, cx);
         if !self.appearance_watched {
             self.appearance_watched = true;
             window.observe_window_appearance(|window, _| window.refresh()).detach();
@@ -1663,6 +1714,8 @@ impl Render for Shell {
             root.bg(rgb(theme::bg()))
         };
         root
+            .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(Self::on_window_key))
             .text_color(rgb(theme::fg()))
             .text_sm()
             .child(

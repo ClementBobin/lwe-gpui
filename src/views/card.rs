@@ -1,6 +1,7 @@
 //! The parts of the details card, shared by the Workshop and Installed panels.
 
-use gpui::{AnyElement, ClickEvent, Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
+use crate::ui::keyboard::Keyboard as _;
+use gpui::{AnyElement, ClickEvent, Context, Div, FocusHandle, FontWeight, ScrollHandle, Stateful, div, prelude::*, px, rgb};
 
 use crate::{
     app::Shell,
@@ -52,9 +53,17 @@ pub fn description(text: &str) -> Option<Div> {
 }
 
 /// The side panel: a scrolling column, and a close button that stays put.
-pub fn panel(id: &'static str, content: Vec<AnyElement>, close: impl IntoElement) -> Stateful<Div> {
+pub fn panel(
+    id: &'static str,
+    content: Vec<AnyElement>,
+    close: impl IntoElement,
+    focus: &FocusHandle,
+    scroll: &ScrollHandle,
+) -> Stateful<Div> {
     div()
         .id(id)
+        .track_focus(focus)
+        .tab_group()
         .relative()
         .w(px(theme::DETAILS_WIDTH))
         .flex_none()
@@ -69,6 +78,7 @@ pub fn panel(id: &'static str, content: Vec<AnyElement>, close: impl IntoElement
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(scroll)
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -128,6 +138,7 @@ impl Shell {
         });
         div()
             .id("creator")
+            .keyboard()
             .flex()
             .items_center()
             .gap_2()

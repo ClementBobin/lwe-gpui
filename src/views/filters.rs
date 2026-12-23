@@ -1,5 +1,6 @@
 //! The filter menu and the sort menu, shared by the Installed and Workshop screens.
 
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, Stateful, deferred, div, prelude::*, px, rgb};
 
 use crate::{
@@ -73,6 +74,7 @@ impl Shell {
                 .child(
                     div()
                         .id("filters-clear")
+                        .keyboard()
                         .flex()
                         .items_center()
                         .gap_1()
@@ -139,6 +141,8 @@ impl Shell {
             deferred(
                 div()
                     .id("filters-panel")
+                    .track_focus(&self.popup_focus)
+                    .tab_group()
                     .absolute()
                     .top_10()
                     .right_0()
@@ -214,6 +218,8 @@ impl Shell {
             deferred(
                 div()
                     .id("sort-panel")
+                    .track_focus(&self.popup_focus)
+                    .tab_group()
                     .absolute()
                     .top_10()
                     .right_0()

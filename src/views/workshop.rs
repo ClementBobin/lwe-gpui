@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, Stateful, Window, div, hsla,
     linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
@@ -95,6 +96,7 @@ impl Shell {
         let chosen = item.clone();
         div()
             .id(ElementId::NamedInteger("workshop-card".into(), unique as u64))
+            .keyboard()
             .size(px(theme::CELL))
             .flex_none()
             .relative()
@@ -126,11 +128,14 @@ impl Shell {
                     .truncate()
                     .child(item.title.clone()),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.workshop.selected = Some(chosen.clone());
                 this.unsubscribe_armed = None;
                 this.steam_note.clear();
                 this.load_creator(chosen.creator.clone(), cx);
+                if event.is_keyboard() {
+                    window.focus(&this.details_focus, cx);
+                }
                 if chosen.size == 0 {
                     this.load_size(chosen.id.clone(), cx);
                 }
@@ -182,6 +187,7 @@ impl Shell {
             .child(
                 div()
                     .id(("see-more", number))
+                    .keyboard()
                     .flex()
                     .items_center()
                     .gap_1()
@@ -197,6 +203,7 @@ impl Shell {
             .child(
                 div()
                     .id(("favorite", number))
+                    .keyboard()
                     .size(px(28.))
                     .flex()
                     .items_center()
@@ -262,6 +269,7 @@ impl Shell {
             let arrow = icon(if before { "chevron-left" } else { "chevron-right" }, 13., theme::muted());
             let mut button = div()
                 .id(id)
+                .keyboard()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -286,6 +294,7 @@ impl Shell {
                 None => div().px_1().text_color(rgb(theme::muted())).child("...").into_any_element(),
                 Some(page) => div()
                     .id(("page", page))
+                    .keyboard()
                     .min_w(px(28.))
                     .h(px(28.))
                     .px_2()
@@ -417,7 +426,7 @@ impl Shell {
         content.push(facts.into_any_element());
         content.extend(tag_chips(item.tags.clone()).map(IntoElement::into_any_element));
         content.extend(card::description(&item.description).map(IntoElement::into_any_element));
-        card::panel("workshop-details", content, close)
+        card::panel("workshop-details", content, close, &self.details_focus, &self.details_scroll)
     }
 
     /// "Unsubscribe", which asks to be pressed twice.
@@ -495,6 +504,7 @@ impl Shell {
             let on = state.mode == mode;
             div()
                 .id(id)
+                .keyboard()
                 .size(px(28.))
                 .flex_none()
                 .flex()
@@ -526,6 +536,7 @@ impl Shell {
                 .child(
                     div()
                         .id("workshop-back")
+                        .keyboard()
                         .size(px(28.))
                         .flex()
                         .items_center()
@@ -559,6 +570,7 @@ impl Shell {
         let to_top = (top > 400.).then(|| {
             div()
                 .id("workshop-to-top")
+                .keyboard()
                 .absolute()
                 .bottom_4()
                 .right_4()

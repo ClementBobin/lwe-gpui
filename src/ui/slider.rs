@@ -1,7 +1,8 @@
+use crate::ui::keyboard::Keyboard as _;
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Stateful, Window, div, prelude::*, px, rgb,
+    App, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Stateful, Window, div, prelude::*, px, rgb,
 };
 
 use crate::theme;
@@ -35,6 +36,9 @@ pub fn stepper(
     let set = Rc::new(set);
     let commit = Rc::new(commit);
     let commit_outside = commit.clone();
+    // The stop the knob is on, for the arrow keys.
+    let at = (fraction.clamp(0., 1.) * steps as f32).round() as usize;
+    let (set_by_key, commit_by_key) = (set.clone(), commit.clone());
 
     let fill = width * fraction.clamp(0., 1.);
     let knob_left = (fill - 6.).clamp(0., width - 12.);
@@ -57,6 +61,18 @@ pub fn stepper(
 
     div()
         .id((id, 10_000 + instance))
+        .keyboard()
+        .rounded_md()
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let step = match event.keystroke.key.as_str() {
+                "left" => at.saturating_sub(1),
+                "right" => (at + 1).min(steps),
+                _ => return,
+            };
+            set_by_key(step, window, cx);
+            commit_by_key(window, cx);
+            cx.stop_propagation();
+        })
         .relative()
         .w(px(width))
         .h(px(20.))

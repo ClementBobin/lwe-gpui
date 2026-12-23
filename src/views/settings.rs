@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, deferred, div, prelude::*, px, rgb};
 
 use crate::{
@@ -104,6 +105,7 @@ impl Shell {
         let open = self.popup == Some(Popup::Setting(menu));
         let button = div()
             .id(id)
+            .keyboard()
             .flex()
             .items_center()
             .gap_2()
@@ -141,6 +143,8 @@ impl Shell {
             deferred(
                 div()
                     .id((id, 99usize))
+                    .track_focus(&self.popup_focus)
+                    .tab_group()
                     .absolute()
                     .top_9()
                     .right_0()
@@ -167,6 +171,7 @@ impl Shell {
             let on = self.settings.grid_size == size;
             div()
                 .id(("grid-size", i))
+                .keyboard()
                 .size(px(28.))
                 .flex()
                 .items_center()
@@ -197,6 +202,7 @@ impl Shell {
     fn expander(&self, id: &'static str, label: &'static str, open: bool, toggle: fn(&mut Shell), cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(id)
+            .keyboard()
             .flex()
             .items_center()
             .gap_1()
@@ -336,6 +342,7 @@ impl Shell {
             .child(
                 div()
                     .id("open-logs")
+                    .keyboard()
                     .p_1()
                     .rounded_md()
                     .cursor_pointer()
@@ -449,6 +456,7 @@ impl Shell {
                 }));
             let save = div()
                 .id("window-size-save")
+                .keyboard()
                 .size(px(32.))
                 .flex()
                 .items_center()
@@ -487,6 +495,7 @@ impl Shell {
             }));
         let save = div()
             .id("assets-dir-save")
+            .keyboard()
             .size(px(32.))
             .flex()
             .items_center()
@@ -705,6 +714,7 @@ impl Shell {
             .id("settings")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.settings_scroll)
             .flex()
             .flex_col()
             .gap_4()

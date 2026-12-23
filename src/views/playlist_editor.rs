@@ -1,6 +1,7 @@
+use crate::ui::keyboard::grid_move;
 use gpui::{
     ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, div, hsla, prelude::*, px,
-    rgb, uniform_list,
+    rgb, uniform_list, ScrollStrategy,
 };
 
 use crate::{
@@ -16,7 +17,7 @@ const NAME_MAX: usize = 40;
 
 impl Shell {
     /// A wallpaper tile in the picker. Clicking adds it to or removes it from the draft.
-    fn pick_card(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn pick_card(&self, index: usize, cursor: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let wallpaper = &self.library[index];
         let key = wallpaper.key();
         let selected = self
@@ -61,19 +62,24 @@ impl Shell {
                     .text_color(rgb(theme::bg()))
                     .child("✓")
             }))
+            .when(cursor, |tile| tile.border_2().border_color(rgb(theme::fg())))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(draft) = this.draft.as_mut() {
-                    let keys = &mut draft.playlist.keys;
-                    match keys.iter().position(|k| *k == key) {
-                        Some(position) => {
-                            keys.remove(position);
-                        }
-                        None => keys.push(key.clone()),
-                    }
-                    draft.error = None;
-                }
+                this.toggle_pick(&key);
                 cx.notify();
             }))
+    }
+
+    /// Adds a wallpaper to the playlist being edited, or takes it out.
+    fn toggle_pick(&mut self, key: &str) {
+        if let Some(draft) = self.draft.as_mut() {
+            let keys = &mut draft.playlist.keys;
+            match keys.iter().position(|k| k == key) {
+                Some(position) => {
+                    keys.remove(position);
+                }
+                None => keys.push(key.to_string()),
+            }
+        }
     }
 
     /// The name field: a focusable box that takes typed characters.
@@ -193,21 +199,48 @@ impl Shell {
                 ),
             ))
             .child(
-                uniform_list(
-                    "pick-grid",
-                    rows,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .map(|row| {
-                                let cards: Vec<_> = (row * columns..((row + 1) * columns).min(this.library.len()))
-                                    .map(|i| this.pick_card(i, cx))
-                                    .collect();
-                                div().flex().gap(px(PICK_GAP)).pb(px(PICK_GAP)).children(cards)
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1(),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .track_focus(&self.pick_focus)
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        let key = event.keystroke.key.as_str();
+                        let count = this.library.len();
+                        if let Some(next) = grid_move(key, this.pick_cursor, columns, count) {
+                            this.pick_cursor = next;
+                            this.pick_scroll.scroll_to_item(next / columns.max(1), ScrollStrategy::Nearest);
+                        } else if (key == "enter" || key == "space")
+                            && let Some(wallpaper) = this.library.get(this.pick_cursor)
+                        {
+                            let chosen = wallpaper.key();
+                            this.toggle_pick(&chosen);
+                        } else {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .child(
+                        uniform_list(
+                            "pick-grid",
+                            rows,
+                            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                                let cursor = this.pick_focus.is_focused(window).then_some(this.pick_cursor);
+                                range
+                                    .map(|row| {
+                                        let cards: Vec<_> = (row * columns..((row + 1) * columns).min(this.library.len()))
+                                            .map(|i| this.pick_card(i, cursor == Some(i), cx))
+                                            .collect();
+                                        div().flex().gap(px(PICK_GAP)).pb(px(PICK_GAP)).children(cards)
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.pick_scroll)
+                        .flex_1(),
+                    ),
             )
     }
 }
