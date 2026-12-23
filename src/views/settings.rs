@@ -680,6 +680,7 @@ impl Shell {
                 self.toggle("Show compatibility dot", s.show_compat_dot, |s| &mut s.show_compat_dot, cx),
                 self.toggle("Animate GIF previews", s.animate_previews, |s| &mut s.animate_previews, cx),
                 row("Grid size", self.grid_size_choice(cx)),
+                self.toggle("Notify playlist wallpaper titles", s.notify_playlist, |s| &mut s.notify_playlist, cx),
                 self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx),
                 self.toggle("Background gradient", s.background_gradient, |s| &mut s.background_gradient, cx),
             ],

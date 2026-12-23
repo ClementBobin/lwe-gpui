@@ -110,6 +110,8 @@ pub struct Settings {
     pub disable_parallax: bool,
     pub disable_particles: bool,
     pub show_status_bar: bool,
+    /// Desktop notification with the title when a playlist launches a wallpaper.
+    pub notify_playlist: bool,
     /// The colored compatibility dot on wallpaper cards.
     pub show_compat_dot: bool,
     /// Play animated (GIF) previews; off shows their first frame.
@@ -186,6 +188,7 @@ impl Default for Settings {
             disable_parallax: false,
             disable_particles: false,
             show_status_bar: true,
+            notify_playlist: true,
             show_compat_dot: true,
             animate_previews: true,
             workshop_favorites: crate::types::DEFAULT_FAVORITES.iter().map(|id| id.to_string()).collect(),

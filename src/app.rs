@@ -1455,6 +1455,24 @@ impl Shell {
         // `apply` ends any playlist, so mark this one as running only afterwards.
         if self.active == Some(first) {
             self.running = Some(Running { playlist: index, since: Instant::now(), all });
+            self.notify_playlist(index, first);
+        }
+    }
+
+    /// Shows the title being launched as a desktop notification.
+    fn notify_playlist(&self, playlist: usize, wallpaper: usize) {
+        if !self.settings.notify_playlist {
+            return;
+        }
+        let (Some(playlist), Some(wallpaper)) = (self.playlists.get(playlist), self.library.get(wallpaper)) else { return };
+        let child = std::process::Command::new("notify-send")
+            // The hint makes a new notification replace the previous one where supported.
+            .args(["--app-name=lwe-gpui", "-t", "4000", "-h", "string:x-canonical-private-synchronous:lwe-gpui", "--"])
+            .arg(format!("Playlist: {}", playlist.name))
+            .arg(wallpaper.title.to_string())
+            .spawn();
+        if let Ok(mut child) = child {
+            std::thread::spawn(move || child.wait());
         }
     }
 
@@ -1494,6 +1512,7 @@ impl Shell {
             history.drain(..history.len().saturating_sub(50));
             self.history = history;
             self.running = Some(Running { since: Instant::now(), ..run });
+            self.notify_playlist(run.playlist, next);
         }
     }
 
