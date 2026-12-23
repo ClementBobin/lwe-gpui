@@ -51,7 +51,23 @@ fn show_window(shell: &Entity<Shell>, cx: &mut App) {
     }
 }
 
+/// Keeps the MangoHud overlay off this app and the renderers it starts, which inherit this.
+fn disable_mangohud() {
+    let preload = std::env::var("LD_PRELOAD").ok().map(|list| {
+        list.split([':', ' ']).filter(|lib| !lib.is_empty() && !lib.contains("MangoHud")).collect::<Vec<_>>().join(":")
+    });
+    // SAFETY: called first thing in `main`, before any other thread exists.
+    unsafe {
+        std::env::set_var("MANGOHUD", "0");
+        std::env::set_var("DISABLE_MANGOHUD", "1");
+        if let Some(preload) = preload {
+            std::env::set_var("LD_PRELOAD", preload);
+        }
+    }
+}
+
 fn main() {
+    disable_mangohud();
     // Started by ourselves to talk to Steam: no window, no tray.
     if system::steam::run_helper_if_asked() {
         return;
