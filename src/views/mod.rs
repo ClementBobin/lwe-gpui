@@ -1,5 +1,6 @@
 //! One file per screen or panel. Each adds methods to `Shell`.
 
+mod leds;
 mod apply;
 mod audio;
 mod card;

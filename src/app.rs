@@ -973,7 +973,7 @@ impl Shell {
 
     fn device_config(&self) -> crate::types::led::DeviceConfig {
         let s = &self.settings;
-        crate::types::led::DeviceConfig { places: s.led_places.clone(), pattern: s.led_pattern, keys: s.led_keys.clone() }
+        crate::types::led::DeviceConfig { places: s.led_places.clone(), pattern: s.led_pattern, mode: s.led_mode, color: s.led_color.clone(), keys: s.led_keys.clone() }
     }
 
     /// Starts Ambilight, or restarts it when the monitor or the layout changed.

@@ -150,6 +150,9 @@ pub struct Settings {
     /// Where each RGB device (by name) sits around the screen.
     pub led_places: std::collections::BTreeMap<String, crate::types::led::Place>,
     pub led_pattern: crate::types::led::KeyPattern,
+    pub led_mode: crate::types::led::Mode,
+    /// Color of the single mode and of the key brush, "#rrggbb".
+    pub led_color: String,
     /// Per-key colors, such as {"W": "#ff0000"}.
     pub led_keys: std::collections::BTreeMap<String, String>,
     /// How many wallpapers the compatibility scan tests at once (1 to 8).
@@ -206,6 +209,8 @@ impl Default for Settings {
             led_places: Default::default(),
             led_pattern: Default::default(),
             led_keys: Default::default(),
+            led_mode: Default::default(),
+            led_color: "#ff0000".to_string(),
             scan_workers: 3,
             scan_only_new: true,
             assets_dir: String::new(),

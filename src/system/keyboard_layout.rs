@@ -1,6 +1,6 @@
 //! Where a key sits, from the name OpenRGB gives its LED ("Key: A"). ANSI layout.
 
-const ROWS: [&str; 6] = [
+pub const ROWS: [&str; 6] = [
     "Escape,F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12,Print Screen,Scroll Lock,Pause/Break",
     "`,1,2,3,4,5,6,7,8,9,0,-,=,Backspace,Insert,Home,Page Up,Num Lock,Number Pad /,Number Pad *,Number Pad -",
     "Tab,Q,W,E,R,T,Y,U,I,O,P,[,],\\ (ANSI),Delete,End,Page Down,Number Pad 7,Number Pad 8,Number Pad 9,Number Pad +",

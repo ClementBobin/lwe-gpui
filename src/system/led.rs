@@ -17,7 +17,7 @@ use std::{
 use openrgb2::{Color, ControllerGroup, DeviceType, OpenRgbClient};
 
 use crate::system::keyboard_layout;
-use crate::types::led::{DeviceConfig, KeyPattern, Place};
+use crate::types::led::{DeviceConfig, KeyPattern, Mode, Place};
 
 use crate::system::ambilight::{self, Capture, Layout, Monitor};
 
@@ -176,7 +176,7 @@ fn follow(
     say: &impl Fn(String),
     found: &Mutex<Vec<String>>,
 ) -> Result<Option<Job>, String> {
-    let mut capture = Capture::open(monitor)?;
+    let mut capture = if job.config.mode.needs_screen() { Some(Capture::open(monitor)?) } else { None };
     runtime.block_on(connect(link, &job.host, job.port))?;
     let Some((_, controllers)) = link.as_ref() else { return Ok(None) };
     if let Ok(mut names) = found.lock() {
@@ -202,22 +202,34 @@ fn follow(
             Err(TryRecvError::Empty) => {}
         }
         let started = Instant::now();
-        let picture = capture.grab()?;
+        let picture = match capture.as_mut() {
+            Some(capture) => capture.grab()?,
+            None => ambilight::Picture { pixels: Vec::new() },
+        };
         for (controller, shown) in &mut devices {
             let count = controller.num_leds();
             let place = job.config.places.get(controller.name()).copied().unwrap_or_default();
             let along = |i: usize| (i as f32 + 0.5) / count as f32;
-            let target: Vec<[u8; 3]> = if controller.device_type() == DeviceType::Keyboard {
-                controller.led_iter().enumerate().map(|(i, led)| key_color(&job.config, led.name(), along(i), Some(&picture))).collect()
-            } else {
-                let edge = |x, y| ambilight::at_point(&picture, x, y);
-                match place {
-                    Place::Top => (0..count).map(|i| edge(along(i), 0.05)).collect(),
-                    Place::Bottom => (0..count).map(|i| edge(along(i), 0.95)).collect(),
-                    Place::Left => (0..count).map(|i| edge(0.05, 1. - along(i))).collect(),
-                    Place::Right => (0..count).map(|i| edge(0.95, 1. - along(i))).collect(),
-                    _ => ambilight::colors(&picture, count, layout, monitor.width, monitor.height),
-                }
+            let config = &job.config;
+            let keyboard = controller.device_type() == DeviceType::Keyboard;
+            let names: Vec<String> = controller.led_iter().map(|led| led.name().to_string()).collect();
+            let edge = |x, y| ambilight::at_point(&picture, x, y);
+            let zone = |i: usize| match place {
+                Place::Top => edge(along(i), 0.05),
+                Place::Bottom => edge(along(i), 0.95),
+                Place::Left => edge(0.05, 1. - along(i)),
+                Place::Right => edge(0.95, 1. - along(i)),
+                _ => edge(along(i), 0.5),
+            };
+            let target: Vec<[u8; 3]> = match config.mode {
+                Mode::Single => vec![hex(&config.color).unwrap_or_default(); count],
+                Mode::Outside => ambilight::colors(&picture, count, layout, monitor.width, monitor.height),
+                Mode::Pattern => (0..count).map(|i| key_color(config, names.get(i).map_or("", String::as_str), along(i))).collect(),
+                Mode::Zone => (0..count).map(zone).collect(),
+                Mode::Whole => (0..count).map(|i| {
+                    let (x, y) = names.get(i).filter(|_| keyboard).and_then(|n| keyboard_layout::position(n)).unwrap_or((along(i), 0.5));
+                    edge(x, y)
+                }).collect(),
             };
             let before = shown.clone();
             ambilight::smooth(shown, &target);
@@ -264,12 +276,8 @@ async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u
         }
         let count = controller.num_leds();
         let colors: Vec<Color> = if controller.device_type() == DeviceType::Keyboard {
-            controller.led_iter().enumerate().map(|(i, led)| {
-                let [r, g, b] = if config.pattern == KeyPattern::Screen && !config.keys.contains_key(keyboard_layout::short_name(led.name())) {
-                    [r, g, b]
-                } else {
-                    key_color(config, led.name(), (i as f32 + 0.5) / count as f32, None)
-                };
+            controller.led_iter().map(|led| {
+                let [r, g, b] = config.keys.get(keyboard_layout::short_name(led.name())).and_then(|c| hex(c)).unwrap_or([r, g, b]);
                 Color::new(r, g, b)
             }).collect()
         } else {
@@ -285,21 +293,19 @@ async fn apply(link: &mut Option<(String, ControllerGroup)>, host: &str, port: u
     Ok(done)
 }
 
+pub fn hex(color: &str) -> Option<[u8; 3]> {
+    let [_, r, g, b] = u32::from_str_radix(color.trim_start_matches('#'), 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
 /// One key: its own color if set, else the pattern. `along` places keys with an unknown name.
-fn key_color(config: &DeviceConfig, led: &str, along: f32, picture: Option<&ambilight::Picture>) -> [u8; 3] {
-    let own = config.keys.get(keyboard_layout::short_name(led));
-    if let Some(rgb) = own.and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()) {
-        let [_, r, g, b] = rgb.to_be_bytes();
-        return [r, g, b];
+fn key_color(config: &DeviceConfig, led: &str, along: f32) -> [u8; 3] {
+    if let Some(own) = config.keys.get(keyboard_layout::short_name(led)).and_then(|c| hex(c)) {
+        return own;
     }
     let (x, y) = keyboard_layout::position(led).unwrap_or((along, 0.5));
-    // A fully saturated color for a hue from 0 to 1.
-    let hue = |h: f32| [0., 2. / 3., 1. / 3.].map(|shift| (((((h + shift).fract() * 6.) - 3.).abs() - 1.).clamp(0., 1.) * 255.) as u8);
-    match config.pattern {
-        KeyPattern::Screen => picture.map_or([0; 3], |p| ambilight::at_point(p, x, y)),
-        KeyPattern::Rainbow => hue(x),
-        KeyPattern::Rows => hue(y),
-    }
+    let h = match config.pattern { KeyPattern::Rainbow => x, KeyPattern::Rows => y };
+    [0., 2. / 3., 1. / 3.].map(|shift| (((((h + shift).fract() * 6.) - 3.).abs() - 1.).clamp(0., 1.) * 255.) as u8)
 }
 
 #[cfg(test)]

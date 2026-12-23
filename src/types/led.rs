@@ -18,14 +18,28 @@ impl Place {
 
 /// How keyboard keys are colored.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum KeyPattern { #[default] Screen, Rainbow, Rows }
+pub enum KeyPattern { #[default] #[serde(alias = "Screen")] Rainbow, Rows }
 
 impl KeyPattern {
     pub fn next(self) -> Self {
-        match self { Self::Screen => Self::Rainbow, Self::Rainbow => Self::Rows, Self::Rows => Self::Screen }
+        match self { Self::Rainbow => Self::Rows, Self::Rows => Self::Rainbow }
     }
     pub fn label(self) -> &'static str {
-        match self { Self::Screen => "Mirror screen", Self::Rainbow => "Rainbow", Self::Rows => "Color rows" }
+        match self { Self::Rainbow => "Rainbow", Self::Rows => "Color rows" }
+    }
+}
+
+/// Where the colors come from.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mode { Single, #[default] Outside, Pattern, Zone, Whole }
+
+impl Mode {
+    pub const ALL: [Self; 5] = [Self::Single, Self::Outside, Self::Pattern, Self::Zone, Self::Whole];
+    pub fn label(self) -> &'static str {
+        match self { Self::Single => "Single color", Self::Outside => "Outside edges", Self::Pattern => "Pattern", Self::Zone => "Zone", Self::Whole => "Whole screen" }
+    }
+    pub fn needs_screen(self) -> bool {
+        matches!(self, Self::Outside | Self::Zone | Self::Whole)
     }
 }
 
@@ -33,6 +47,8 @@ impl KeyPattern {
 pub struct DeviceConfig {
     pub places: BTreeMap<String, Place>,
     pub pattern: KeyPattern,
+    pub mode: Mode,
+    pub color: String,
     /// Key name ("A", "Space"...) to "#rrggbb"; wins over the pattern.
     pub keys: BTreeMap<String, String>,
 }
