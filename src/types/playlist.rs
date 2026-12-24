@@ -64,8 +64,8 @@ pub struct Running {
     pub playlist: usize,
     /// When the current wallpaper was applied.
     pub since: Instant,
-    /// Started on every monitor, so each step goes to every monitor too.
-    pub all: bool,
+    /// Where it was started, so each step goes there too.
+    pub screens: crate::app::Screens,
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, div, prelude::*, px, rgb};
 
 use crate::{
-    app::{ApplyTarget, Screens, Shell},
+    app::{ApplyTarget, Shell},
     theme,
     ui::icon,
 };
@@ -36,7 +36,7 @@ impl Shell {
                 .child(icon("monitor", 15., theme::accent_fg()))
                 .child("Apply")
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.run_apply(target, Screens::Current);
+                    this.run_apply(target, this.chosen_screens());
                     cx.notify();
                 })),
         )

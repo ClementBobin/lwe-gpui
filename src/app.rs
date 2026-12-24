@@ -1229,23 +1229,64 @@ impl Shell {
         if let Screens::One(display) = screens {
             self.set_target(display);
         }
-        let stretch = match screens {
+        match target {
+            ApplyTarget::Wallpaper(index) => self.put(index, screens),
+            ApplyTarget::Playlist(index) => self.start_playlist(index, screens),
+        }
+    }
+
+    fn stretch_names(&self, screens: Screens) -> Option<Vec<String>> {
+        match screens {
             Screens::Stretched => Some(self.displays.iter().map(|display| display.name.clone()).collect()),
             Screens::Group(group) => Some(self.group_members(group)),
             _ => None,
-        };
-        if let Some(names) = stretch {
-            // Only a wallpaper can be stretched; playlists are not offered it.
-            if let ApplyTarget::Wallpaper(index) = target {
-                self.stretch(names, index);
-            }
+        }
+    }
+
+    /// Shows a wallpaper where `screens` says.
+    fn put(&mut self, index: usize, screens: Screens) {
+        if let Some(names) = self.stretch_names(screens) {
+            self.stretch(names, index);
             return;
         }
-        let all = screens == Screens::All;
-        match target {
-            ApplyTarget::Wallpaper(index) if all => self.apply_all(index),
-            ApplyTarget::Wallpaper(index) => self.apply(index),
-            ApplyTarget::Playlist(index) => self.start_playlist(index, all),
+        match screens {
+            Screens::All => self.apply_all(index),
+            Screens::One(i) if i < self.displays.len() => self.assign(vec![self.displays[i].name.clone()], index),
+            _ => self.apply(index),
+        }
+    }
+
+    /// The wallpaper showing where `screens` points.
+    fn shown(&self, screens: Screens) -> Option<usize> {
+        let name = match screens {
+            Screens::One(i) => self.displays.get(i).map(|display| display.name.clone()),
+            _ => self.stretch_names(screens).and_then(|names| names.into_iter().next()),
+        };
+        match name {
+            Some(name) => self.screens.iter().find(|(screen, _)| *screen == name).map(|&(_, w)| w),
+            None => self.active,
+        }
+    }
+
+    /// Where the Apply buttons go, as picked on the Displays page. A monitor or group that
+    /// is gone falls back to the selected monitor.
+    pub(crate) fn chosen_screens(&self) -> Screens {
+        let options = (0..self.displays.len()).map(Screens::One)
+            .chain([Screens::All, Screens::Stretched])
+            .chain((0..self.settings.display_groups.len()).map(Screens::Group));
+        options.into_iter()
+            .find(|&screens| self.mode_text(screens) == self.settings.apply_mode)
+            .filter(|_| !self.settings.apply_mode.is_empty())
+            .unwrap_or(Screens::Current)
+    }
+
+    pub(crate) fn mode_text(&self, screens: Screens) -> String {
+        match screens {
+            Screens::Current => String::new(),
+            Screens::One(i) => self.displays.get(i).map_or_else(String::new, |d| format!("one:{}", d.name)),
+            Screens::All => "all".into(),
+            Screens::Stretched => "stretch".into(),
+            Screens::Group(g) => self.settings.display_groups.get(g).map_or_else(String::new, |group| format!("group:{}", group.label())),
         }
     }
 
@@ -1300,7 +1341,7 @@ impl Shell {
                 None => self.status = "The startup wallpaper is not installed any more".into(),
             },
             Some(Pick::Playlist(name)) => match self.playlists.iter().position(|p| p.name == name) {
-                Some(index) => self.start_playlist(index, all),
+                Some(index) => self.start_playlist(index, if all { Screens::All } else { Screens::Current }),
                 None => self.status = "The startup playlist does not exist any more".into(),
             },
             None => {}
@@ -1360,7 +1401,7 @@ impl Shell {
             .collect()
     }
 
-    pub(crate) fn start_playlist(&mut self, index: usize, all: bool) {
+    pub(crate) fn start_playlist(&mut self, index: usize, screens: Screens) {
         let playlist = self.playlists[index].clone();
         let items = self.playlist_items(&playlist);
         if items.is_empty() {
@@ -1368,14 +1409,10 @@ impl Shell {
             return;
         }
         let first = if playlist.random { items[random_below(items.len())] } else { items[0] };
-        if all {
-            self.apply_all(first);
-        } else {
-            self.apply(first);
-        }
+        self.put(first, screens);
         // `apply` ends any playlist, so mark this one as running only afterwards.
-        if self.active == Some(first) {
-            self.running = Some(Running { playlist: index, since: Instant::now(), all });
+        if self.shown(screens) == Some(first) {
+            self.running = Some(Running { playlist: index, since: Instant::now(), screens });
             self.notify_playlist(index, first);
         }
     }
@@ -1408,28 +1445,25 @@ impl Shell {
         }
         // `apply` ends the playlist and clears the history, so work on a copy.
         let mut history = std::mem::take(&mut self.history);
-        let position = items.iter().position(|&i| Some(i) == self.active);
+        let current = self.shown(run.screens);
+        let position = items.iter().position(|&i| Some(i) == current);
         let next = match step {
             Step::Next => {
-                history.extend(self.active);
+                history.extend(current);
                 if playlist.random {
-                    pick_other(&items, self.active)
+                    pick_other(&items, current)
                 } else {
                     items[position.map_or(0, |p| p + 1) % items.len()]
                 }
             }
             Step::Previous => match history.pop().filter(|i| items.contains(i)) {
                 Some(previous) => previous,
-                None if playlist.random => pick_other(&items, self.active),
+                None if playlist.random => pick_other(&items, current),
                 None => items[position.map_or(0, |p| p + items.len() - 1) % items.len()],
             },
         };
-        if run.all {
-            self.apply_all(next);
-        } else {
-            self.apply(next);
-        }
-        if self.active == Some(next) {
+        self.put(next, run.screens);
+        if self.shown(run.screens) == Some(next) {
             history.drain(..history.len().saturating_sub(50));
             self.history = history;
             self.running = Some(Running { since: Instant::now(), ..run });
@@ -1537,7 +1571,7 @@ impl Shell {
     /// Runs a tray command. `ShowWindow` and `Quit` are handled by `main`.
     pub(crate) fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
-            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i, false),
+            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i, self.chosen_screens()),
             Command::Stop => self.stop(),
             Command::Next => self.step_playlist(Step::Next),
             Command::Previous => self.step_playlist(Step::Previous),

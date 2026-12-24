@@ -130,6 +130,8 @@ pub struct Settings {
     pub startup_mode: StartupMode,
     /// The wallpaper or playlist for `StartupMode::Chosen` (see `startup::Pick`).
     pub startup_choice: String,
+    /// Where Apply goes, picked on the Displays page. Empty: the selected monitor.
+    pub apply_mode: String,
     pub theme: ThemeMode,
     pub grid_size: GridSize,
     /// Scaling chosen for one monitor (by name); monitors not listed use `scaling`.
@@ -177,6 +179,7 @@ impl Default for Settings {
             minimize_on_startup: false,
             startup_mode: StartupMode::Nothing,
             startup_choice: String::new(),
+            apply_mode: String::new(),
             theme: ThemeMode::System,
             grid_size: GridSize::Medium,
             monitor_scaling: HashMap::new(),

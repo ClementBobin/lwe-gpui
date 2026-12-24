@@ -2,7 +2,7 @@ use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, hsla, prelude::*, px, rgb};
 
 use crate::{
-    app::{ApplyTarget, Screens, Shell},
+    app::{Screens, Shell},
     system::displays,
     theme,
     types::{Page, Scaling},
@@ -164,30 +164,18 @@ impl Shell {
             .child(actions)
     }
 
-    /// "Apply to displays": the ways to apply that the Apply button of a wallpaper leaves out.
+    /// "Apply to displays": picks where the Apply buttons go. Click the pick again to undo it.
     fn apply_card(&self, cx: &mut Context<Self>) -> Div {
-        let subject = self.selected.or(self.active).filter(|&i| i < self.library.len());
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded_xl()
-            .bg(rgb(theme::card()))
-            .border_1()
-            .border_color(rgb(theme::line()))
-            .child(div().font_weight(FontWeight::BOLD).child("Apply to displays"));
-        let Some(index) = subject else {
-            return card.child(div().text_color(rgb(theme::muted())).child("Select a wallpaper in Installed first."));
-        };
-        let target = ApplyTarget::Wallpaper(index);
-        let go = move |id: (&'static str, usize), icon_name: &'static str, label: String, screens: Screens, cx: &mut Context<Self>| {
-            pill(id, icon_name, label, false, false).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.run_apply(target, screens);
+        let chosen = self.chosen_screens();
+        let go = |id: (&'static str, usize), icon_name: &'static str, label: String, screens: Screens, cx: &mut Context<Self>| {
+            let on = chosen == screens;
+            let mode = if on { String::new() } else { self.mode_text(screens) };
+            pill(id, icon_name, label, false, on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.settings.apply_mode = mode.clone();
+                this.save_settings();
                 cx.notify();
             }))
         };
-        // One monitor each, then every monitor with its own copy (clone).
         let mut buttons: Vec<Stateful<Div>> = self
             .displays
             .iter()
@@ -201,7 +189,17 @@ impl Shell {
                 buttons.push(go(("apply-group", g), "layers", format!("Stretch: {}", group.label()), Screens::Group(g), cx));
             }
         }
-        card.child(div().flex().flex_wrap().items_center().gap_2().children(buttons))
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded_xl()
+            .bg(rgb(theme::card()))
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .child(div().font_weight(FontWeight::BOLD).child("Apply to displays"))
+            .child(div().flex().flex_wrap().items_center().gap_2().children(buttons))
     }
 
     /// "Display groups": pick monitors, save them, then stretch one wallpaper across them from
