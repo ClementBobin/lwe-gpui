@@ -11,7 +11,7 @@ use crate::{
     system::steam,
     theme,
     types::{
-        AgeRating, Compat, FilterGroup, KINDS, LibrarySort, Wallpaper, is_category_tag, kind_label, normalize,
+        AgeRating, Compat, FilterGroup, Filters, KINDS, LibrarySort, Wallpaper, is_category_tag, kind_label, normalize,
     },
     ui::{artwork, edit_text, ghost_button, heading, icon, pill, search_field},
     views::filters::{FilterOption, FilterSection},
@@ -158,9 +158,8 @@ impl Shell {
     }
 
     /// Whether the wallpaper at library position `index` passes every filter.
-    fn passes_filters(&self, index: usize) -> bool {
+    fn passes_filters(&self, index: usize, filters: &Filters) -> bool {
         let wallpaper = &self.library[index];
-        let filters = &self.filters;
         if filters.count() == 0 {
             return true;
         }
@@ -176,10 +175,25 @@ impl Shell {
     /// Library positions that pass the filters and the search, in the chosen order.
     /// Hidden wallpapers only show in the hidden view, and then they are the only ones.
     pub(crate) fn shown_wallpapers(&self) -> Vec<usize> {
-        let query = self.library_applied.trim().to_lowercase();
-        let mut shown: Vec<usize> = (0..self.library.len())
+        let offered = (0..self.library.len())
             .filter(|&i| self.hidden.contains(&self.library[i].key()) == self.view_hidden)
-            .filter(|&i| self.passes_filters(i))
+            .collect();
+        self.arrange(offered, &self.filters, &self.library_applied, self.library_sort, self.sort_desc)
+    }
+
+    /// Filters, searches and sorts library positions.
+    pub(crate) fn arrange(
+        &self,
+        offered: Vec<usize>,
+        filters: &Filters,
+        query: &str,
+        sort: LibrarySort,
+        descending: bool,
+    ) -> Vec<usize> {
+        let query = query.trim().to_lowercase();
+        let mut shown: Vec<usize> = offered
+            .into_iter()
+            .filter(|&i| self.passes_filters(i, filters))
             .filter(|&i| query.is_empty() || self.library[i].title.to_lowercase().contains(&query))
             .collect();
         // What is not read yet counts as 0, so it sorts last when descending.
@@ -187,7 +201,7 @@ impl Shell {
             self.meta.get(&self.library[i].key()).map_or(0, read)
         };
         shown.sort_by_cached_key(|&i| {
-            let primary = match self.library_sort {
+            let primary = match sort {
                 LibrarySort::Name => 0,
                 LibrarySort::DateAdded => number(i, |meta| meta.added),
                 LibrarySort::Size => number(i, |meta| meta.size_bytes),
@@ -195,14 +209,14 @@ impl Shell {
             };
             (primary, self.library[i].title.to_lowercase())
         });
-        if self.sort_desc {
+        if descending {
             shown.reverse();
         }
         shown
     }
 
     /// The categories of the Installed filter menu, built from what the library holds.
-    fn installed_filter_sections(&self) -> Vec<FilterSection> {
+    pub(crate) fn installed_filter_sections(&self) -> Vec<FilterSection> {
         // Tags: every distinct tag, A to Z, without the ones that have their own category.
         let mut tags: HashMap<String, String> = HashMap::new();
         for wallpaper in &self.library {

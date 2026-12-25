@@ -23,7 +23,9 @@ pub struct LogLine {
 }
 
 /// How long the old renderer stays up while the new one loads.
-const HANDOVER: Duration = Duration::from_secs(2);
+pub(crate) const HANDOVER: Duration = Duration::from_secs(2);
+/// A renderer started while paused runs this long before it is frozen, so it has a picture.
+const WARMUP: Duration = Duration::from_secs(3);
 
 fn end(mut child: Child) {
     let _ = child.kill();
@@ -42,6 +44,8 @@ struct Instance {
     command: String,
     /// Frozen with SIGSTOP.
     paused: bool,
+    /// Not to be frozen before this.
+    freeze_after: Instant,
     /// When the process was started.
     started: Instant,
 }
@@ -49,6 +53,8 @@ struct Instance {
 #[derive(Default)]
 pub struct Backend {
     instances: HashMap<String, Instance>,
+    /// What `set_paused` was last told.
+    paused: bool,
     logs: Arc<Mutex<Vec<LogLine>>>,
 }
 
@@ -69,7 +75,8 @@ impl Backend {
     /// `screen` is a monitor name, or several names joined with commas for one wallpaper
     /// stretched across them (`--screen-span`).
     /// Does nothing when it already does; restarts it when anything differs or it has exited.
-    pub fn ensure(&mut self, screen: &str, dir: &Path, options: &[String]) -> io::Result<()> {
+    /// With `capture`, a newly started renderer saves one of its first frames to that file.
+    pub fn ensure(&mut self, screen: &str, dir: &Path, options: &[String], capture: Option<&Path>) -> io::Result<()> {
         // In window mode (`--window` among the options) the renderer opens its own window,
         // so it is not tied to a monitor with `--screen-root`.
         let windowed = options.iter().any(|option| option == "--window");
@@ -93,9 +100,17 @@ impl Backend {
         if let Ok(mut logs) = self.logs.lock() {
             logs.retain(|line| line.screen != screen);
         }
-        let mut child = Command::new("linux-wallpaperengine")
-            .args(&target)
-            .args(options)
+        let mut spawn = Command::new("linux-wallpaperengine");
+        spawn.args(&target).args(options);
+        if let Some(path) = capture {
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            // An old file would pass for this wallpaper's frame.
+            let _ = std::fs::remove_file(path);
+            spawn.arg("--screenshot").arg(path).args(["--screenshot-delay", "5"]);
+        }
+        let mut child = spawn
             .arg("--bg")
             .arg(dir)
             .stdout(Stdio::piped())
@@ -123,15 +138,23 @@ impl Backend {
                 end(old);
             }
         });
-        self.instances.insert(screen.to_string(), Instance { child, previous, command, paused: false, started: Instant::now() });
+        self.instances.insert(screen.to_string(), Instance {
+            child,
+            previous,
+            command,
+            paused: false,
+            freeze_after: if self.paused { Instant::now() + WARMUP } else { Instant::now() },
+            started: Instant::now(),
+        });
         Ok(())
     }
 
     /// Freezes (SIGSTOP) or resumes (SIGCONT) every renderer. A frozen renderer draws nothing
     /// and uses no CPU or GPU time; its last frame stays on screen.
     pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
         for instance in self.instances.values_mut() {
-            if instance.paused != paused {
+            if instance.paused != paused && (!paused || Instant::now() >= instance.freeze_after) {
                 let signal = if paused { "-STOP" } else { "-CONT" };
                 let sent = Command::new("kill").arg(signal).arg(instance.child.id().to_string()).status();
                 instance.paused = sent.is_ok_and(|status| status.success()) == paused;
@@ -212,23 +235,23 @@ mod tests {
         let starts = || fs::read_to_string(&log).map(|log| log.lines().count()).unwrap_or(0);
         let settle = || std::thread::sleep(Duration::from_millis(300));
 
-        backend.ensure("DP-1", wallpaper, &loud).unwrap();
-        backend.ensure("HDMI-1", wallpaper, &silent).unwrap();
+        backend.ensure("DP-1", wallpaper, &loud, None).unwrap();
+        backend.ensure("HDMI-1", wallpaper, &silent, None).unwrap();
         settle();
         assert_eq!(starts(), 2, "one process per monitor");
 
-        backend.ensure("DP-1", wallpaper, &loud).unwrap();
-        backend.ensure("HDMI-1", wallpaper, &silent).unwrap();
+        backend.ensure("DP-1", wallpaper, &loud, None).unwrap();
+        backend.ensure("HDMI-1", wallpaper, &silent, None).unwrap();
         settle();
         assert_eq!(starts(), 2, "same command: nothing restarts");
 
-        backend.ensure("DP-1", wallpaper, &silent).unwrap();
+        backend.ensure("DP-1", wallpaper, &silent, None).unwrap();
         settle();
         assert_eq!(starts(), 3, "a changed option restarts only that monitor");
         assert!(backend.command_for("DP-1").contains("--silent"));
         assert_eq!(backend.log_lines_for("HDMI-1").len(), 1, "logs are kept per monitor");
 
-        backend.ensure("DP-1,DP-2", wallpaper, &loud).unwrap();
+        backend.ensure("DP-1,DP-2", wallpaper, &loud, None).unwrap();
         assert!(backend.command_for("DP-1,DP-2").contains("--screen-span DP-1,DP-2 "), "a key with commas spans");
         backend.retain(&["HDMI-1".to_string()]);
         assert!(backend.command_for("DP-1").is_empty(), "monitors not in the list are stopped");

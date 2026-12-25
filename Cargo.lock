@@ -2877,6 +2877,7 @@ dependencies = [
  "serde_json",
  "steamworks",
  "ureq",
+ "uuid",
  "wayland-client",
  "wayland-protocols",
  "x11rb",

@@ -25,12 +25,13 @@ use crate::{
         workshop::{self, Query as WorkshopQuery},
     },
     theme,
+    transitions::{self, PlaylistLayer, TransitionState},
     types::{
         hidden,
         properties::{self, Properties},
         startup::{LastApplied, Pick, StartupMode, parse_pick},
         needs_test, switch_due, Command, Compat, CompatRecord, DISCOVER_LIMIT, DISCOVER_SECTIONS, Display, DisplayGroup, Filters,
-        LibrarySort, PAGE_SIZE, Page, Playlist, PlaylistDraft, Running, SectionState, Settings, TREND_DAYS, ThemeMode,
+        LibrarySort, PAGE_SIZE, Page, Playlist, PlaylistDraft, parse_interval, Running, SectionState, Settings, TREND_DAYS, ThemeMode,
         Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopMode, WorkshopSort, WorkshopState, find_section,
     },
 };
@@ -101,6 +102,14 @@ pub struct Shell {
     pub(crate) playlists: Vec<Playlist>,
     pub(crate) draft: Option<PlaylistDraft>,
     pub(crate) running: Option<Running>,
+    /// Overrides and transition of the running playlist.
+    pub(crate) layer: Option<PlaylistLayer>,
+    /// Handed to the next `assign`: a playlist's change keeps its layer, any other drops it.
+    next_layer: Option<PlaylistLayer>,
+    pub(crate) transitions: TransitionState,
+    /// Set while the playlist changes a paused wallpaper, which stays paused.
+    keep_paused: bool,
+    last_tick: Instant,
     /// Length of video wallpapers in seconds, by key (`None`: unknown).
     video_seconds: HashMap<String, Option<f64>>,
     /// Wallpapers played before the current one in this playlist run, for Previous.
@@ -142,11 +151,12 @@ pub struct Shell {
     pub(crate) pick_cursor: usize,
     pub(crate) pick_scroll: UniformListScrollHandle,
     /// The window the focus was set up in (a new one opens from the tray).
-    focus_window: Option<WindowId>,
+    pub(crate) focus_window: Option<WindowId>,
     /// What had the focus before a menu or the log window opened.
     focus_before_popup: Option<Option<FocusHandle>>,
     /// Focus of the playlist name field and of the Workshop search field.
     pub(crate) name_focus: FocusHandle,
+    pub(crate) interval_focus: FocusHandle,
     pub(crate) search_focus: FocusHandle,
     /// Settings page: the window size being typed (saved with the check button), its box, and
     /// which of the collapsible rows are open.
@@ -214,8 +224,19 @@ pub enum Popup {
     Sort,
     /// A drop-down of the Settings page.
     Setting(SettingMenu),
+    /// A drop-down of the playlist editor.
+    Editor(EditorMenu),
     /// The Edit / Delete menu behind the three dots of a playlist.
     Playlist(usize),
+}
+
+/// The drop-downs of the playlist editor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EditorMenu {
+    Unit,
+    Order,
+    Overrides,
+    Transition,
 }
 
 /// The drop-downs of the Settings page.
@@ -300,6 +321,11 @@ impl Shell {
             playlists: config::load("playlists.json"),
             draft: None,
             running: None,
+            layer: None,
+            next_layer: None,
+            transitions: TransitionState::default(),
+            keep_paused: false,
+            last_tick: Instant::now(),
             video_seconds: HashMap::new(),
             history: Vec::new(),
             hidden: config::load("hidden.json"),
@@ -328,6 +354,7 @@ impl Shell {
             focus_window: None,
             focus_before_popup: None,
             name_focus: cx.focus_handle(),
+            interval_focus: cx.focus_handle(),
             search_focus: cx.focus_handle(),
             property_focus: cx.focus_handle(),
             property_draft: String::new(),
@@ -997,9 +1024,19 @@ impl Shell {
             for job in &jobs {
                 let Some(dir) = self.library[job.wallpaper].dir.clone() else { continue };
                 let audio = self.overrides.get(&self.library[job.wallpaper].key()).cloned().unwrap_or_default();
+                let layer = self.layer.as_ref().filter(|layer| job.screens.iter().any(|screen| layer.monitors.contains(screen)));
+                let settings = layer.map_or_else(|| self.settings.clone(), |layer| layer.overrides.apply(&self.settings));
                 // A span takes the scaling of its first monitor.
-                let args = self.settings.renderer_args(&audio, job.silent, &job.screens[0]);
-                if let Err(error) = self.backend.ensure(&job.key, &dir, &args) {
+                let mut args = settings.renderer_args(&audio, job.silent, &job.screens[0]);
+                // A transition needs the renderer under the overlay, and a still of it.
+                let capture = layer
+                    .filter(|layer| layer.transition.uses_overlay() && job.screens.len() == 1 && !settings.window_mode)
+                    .filter(|_| transitions::unavailable().is_none())
+                    .map(|_| transitions::frame_path(&job.key));
+                if capture.is_some() {
+                    args.extend(["--layer".to_string(), "background".to_string()]);
+                }
+                if let Err(error) = self.backend.ensure(&job.key, &dir, &args, capture.as_deref()) {
                     self.status = format!("Could not start linux-wallpaperengine: {error}").into();
                     failed.extend(job.screens.iter().cloned());
                 }
@@ -1183,6 +1220,8 @@ impl Shell {
         self.sync_renderers();
         self.backend.retain(&[]);
         self.running = None;
+        self.layer = None;
+        self.transitions.manual += 1;
         self.history.clear();
         self.status = "No active wallpaper".into();
     }
@@ -1194,7 +1233,9 @@ impl Shell {
         let group = group.unwrap_or_else(|| vec![name.to_string()]);
         self.spans.retain(|span| !span.iter().any(|member| group.contains(member)));
         self.screens.retain(|(screen, _)| !group.contains(screen));
+        self.transitions.manual += 1;
         if group.contains(&self.target_name()) {
+            self.layer = None;
             self.running = None;
             self.history.clear();
         }
@@ -1362,7 +1403,11 @@ impl Shell {
     }
 
     fn assign_with(&mut self, names: Vec<String>, index: usize, stretch: bool) {
-        self.paused = false;
+        self.paused = self.keep_paused;
+        self.layer = self.next_layer.take();
+        if self.layer.is_none() {
+            self.transitions.manual += 1;
+        }
         // Whatever monitors get a new wallpaper leave the spans they were in.
         self.spans.retain(|group| !group.iter().any(|member| names.contains(member)));
         if stretch {
@@ -1401,6 +1446,24 @@ impl Shell {
             .collect()
     }
 
+    /// The monitors `screens` stands for.
+    fn screen_names(&self, screens: Screens) -> Vec<String> {
+        match screens {
+            Screens::All => self.displays.iter().map(|display| display.name.clone()).collect(),
+            Screens::One(i) if i < self.displays.len() => vec![self.displays[i].name.clone()],
+            _ => self.stretch_names(screens).unwrap_or_else(|| vec![self.target_name()]),
+        }
+    }
+
+    fn layer_for(&self, playlist: &Playlist, screens: Screens) -> PlaylistLayer {
+        PlaylistLayer {
+            monitors: self.screen_names(screens),
+            overrides: playlist.overrides.clone(),
+            transition: playlist.transition,
+            ms: playlist.transition_ms,
+        }
+    }
+
     pub(crate) fn start_playlist(&mut self, index: usize, screens: Screens) {
         let playlist = self.playlists[index].clone();
         let items = self.playlist_items(&playlist);
@@ -1408,12 +1471,19 @@ impl Shell {
             self.status = "None of this playlist's wallpapers are installed".into();
             return;
         }
-        let first = if playlist.random { items[random_below(items.len())] } else { items[0] };
+        let first = if playlist.random && !playlist.start_with_first { items[random_below(items.len())] } else { items[0] };
+        // Ends a transition of the playlist that was running.
+        self.transitions.manual += 1;
+        self.next_layer = Some(self.layer_for(&playlist, screens));
         self.put(first, screens);
+        self.next_layer = None;
         // `apply` ends any playlist, so mark this one as running only afterwards.
         if self.shown(screens) == Some(first) {
             self.running = Some(Running { playlist: index, since: Instant::now(), screens });
             self.notify_playlist(index, first);
+        }
+        if let Some(reason) = transitions::unavailable().filter(|_| playlist.transition.uses_overlay()) {
+            self.status = reason.into();
         }
     }
 
@@ -1434,18 +1504,20 @@ impl Shell {
         }
     }
 
-    /// Moves a rotating playlist to the next or previous wallpaper.
-    pub(crate) fn step_playlist(&mut self, step: Step) {
-        let Some(run) = self.running else { return };
-        let Some(playlist) = self.playlists.get(run.playlist).cloned() else { return };
-        let items = self.playlist_items(&playlist);
-        if items.len() < 2 {
-            self.running = Some(Running { since: Instant::now(), ..run });
+    /// Moves a rotating playlist to the next or previous wallpaper, with its transition.
+    pub(crate) fn step_playlist(&mut self, step: Step, cx: &mut Context<Self>) {
+        if self.transitions.busy {
             return;
         }
-        // `apply` ends the playlist and clears the history, so work on a copy.
-        let mut history = std::mem::take(&mut self.history);
+        let Some(run) = self.running else { return };
+        let Some(playlist) = self.playlists.get(run.playlist).cloned() else { return };
+        let items = playlist.rotation(&self.playlist_items(&playlist));
         let current = self.shown(run.screens);
+        self.running = Some(Running { since: Instant::now(), ..run });
+        if items.is_empty() || (items.len() == 1 && current == Some(items[0])) {
+            return;
+        }
+        let mut history = self.history.clone();
         let position = items.iter().position(|&i| Some(i) == current);
         let next = match step {
             Step::Next => {
@@ -1462,9 +1534,20 @@ impl Shell {
                 None => items[position.map_or(0, |p| p + items.len() - 1) % items.len()],
             },
         };
+        history.drain(..history.len().saturating_sub(50));
+        self.with_transition(move |shell| shell.finish_step(next, history), cx);
+    }
+
+    fn finish_step(&mut self, next: usize, history: Vec<usize>) {
+        let Some(run) = self.running else { return };
+        let Some(playlist) = self.playlists.get(run.playlist) else { return };
+        // A pause survives a change made by the timer.
+        self.keep_paused = self.paused && playlist.change_while_paused;
+        self.next_layer = Some(self.layer_for(playlist, run.screens));
         self.put(next, run.screens);
+        self.next_layer = None;
+        self.keep_paused = false;
         if self.shown(run.screens) == Some(next) {
-            history.drain(..history.len().saturating_sub(50));
             self.history = history;
             self.running = Some(Running { since: Instant::now(), ..run });
             self.notify_playlist(run.playlist, next);
@@ -1492,9 +1575,20 @@ impl Shell {
         if self.show_logs || scanning || classified {
             cx.notify();
         }
-        let Some(run) = self.running else { return };
+        let since_last = std::mem::replace(&mut self.last_tick, Instant::now()).elapsed();
+        if self.paused {
+            // Freezes renderers that were still warming up.
+            self.backend.set_paused(true);
+        }
+        let Some(mut run) = self.running else { return };
         let Some(playlist) = self.playlists.get(run.playlist) else { return };
         let (interval, wait) = (playlist.interval_secs, playlist.wait_for_video);
+        if self.paused && !playlist.change_while_paused {
+            // The timer stands still while paused.
+            run.since += since_last;
+            self.running = Some(run);
+            return;
+        }
         let elapsed = run.since.elapsed().as_secs_f64();
         if elapsed < f64::from(interval) {
             return;
@@ -1504,7 +1598,7 @@ impl Shell {
         if !switch_due(elapsed, interval, video) {
             return;
         }
-        self.step_playlist(Step::Next);
+        self.step_playlist(Step::Next, cx);
         cx.notify();
     }
 
@@ -1573,8 +1667,15 @@ impl Shell {
         match command {
             Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i, self.chosen_screens()),
             Command::Stop => self.stop(),
-            Command::Next => self.step_playlist(Step::Next),
-            Command::Previous => self.step_playlist(Step::Previous),
+            // A step asked for by hand ends the pause.
+            Command::Next | Command::Previous => {
+                if self.paused {
+                    self.paused = false;
+                    self.sync_renderers();
+                }
+                let step = if matches!(command, Command::Next) { Step::Next } else { Step::Previous };
+                self.step_playlist(step, cx);
+            }
             Command::TogglePause if self.active.is_some() => {
                 self.paused = !self.paused;
                 self.sync_renderers();
@@ -1608,15 +1709,13 @@ impl Shell {
 
     pub(crate) fn new_playlist(&mut self) {
         let name = format!("Playlist {}", self.playlists.len() + 1);
-        self.draft = Some(PlaylistDraft { index: None, playlist: Playlist::new(name), error: None });
+        self.popup = None;
+        self.draft = Some(PlaylistDraft::new(None, Playlist::new(name)));
     }
 
     pub(crate) fn edit_playlist(&mut self, index: usize) {
-        self.draft = Some(PlaylistDraft {
-            index: Some(index),
-            playlist: self.playlists[index].clone(),
-            error: None,
-        });
+        self.popup = None;
+        self.draft = Some(PlaylistDraft::new(Some(index), self.playlists[index].clone()));
     }
 
     pub(crate) fn save_draft(&mut self) {
@@ -1630,7 +1729,20 @@ impl Shell {
             draft.error = Some("Select at least one wallpaper.");
             return;
         }
+        if parse_interval(&draft.interval_text, draft.unit).is_none() {
+            draft.error = Some("The rotation interval must be at least 5 seconds.");
+            return;
+        }
         let Some(draft) = self.draft.take() else { return };
+        // Changes to the running playlist apply right away.
+        if self.running.is_some_and(|run| draft.index == Some(run.playlist))
+            && let Some(layer) = self.layer.as_mut()
+        {
+            layer.overrides = draft.playlist.overrides.clone();
+            layer.transition = draft.playlist.transition;
+            layer.ms = draft.playlist.transition_ms;
+            self.sync_renderers();
+        }
         match draft.index {
             Some(i) => self.playlists[i] = draft.playlist,
             None => self.playlists.push(draft.playlist),

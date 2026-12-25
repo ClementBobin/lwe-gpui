@@ -28,7 +28,7 @@ pub use filter::{
 };
 pub use page::Page;
 pub use playlist::switch_due;
-pub use playlist::{Playlist, PlaylistDraft, Running};
+pub use playlist::{IntervalUnit, Playlist, PlaylistDraft, PlaylistOverrides, Running, parse_interval};
 pub use span::{DisplayGroup, Job as SpanJob};
 pub(crate) use span::jobs as span_jobs;
 pub use settings::{GridSize, Scaling, Settings, ThemeMode, parse_size};

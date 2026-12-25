@@ -21,6 +21,7 @@ src/
   library.rs      reads the Steam Workshop folder (placeholders if none)
   backend.rs      starts/stops linux-wallpaperengine
   config.rs       JSON files in ~/.config/lwe-gpui (settings, playlists)
+  transitions/    playlist transitions: effects (fade, slide, wipe), still capture, overlay window, engine
   types/          data types: Wallpaper, Page, KindFilter, Settings, Display, Playlist
   system/         monitors (Wayland xdg-output, X11 RandR, CLI fallback), wallpaper size/resolution, compatibility scan, the system tray, and the Steam Workshop (Steamworks SDK, steamcmd)
   ui/             reusable pieces: buttons, icons, artwork, search field, heading/fact
@@ -63,6 +64,26 @@ they produce against `linux-wallpaperengine --help`.
 
 On a distro other than NixOS, the GPU driver may not be found from the Nix shell
 (Vulkan errors at start-up). Run through nixGL.
+
+## Playlist editor and transitions
+
+A playlist has a rotation interval (at least 5 s), an order, a transition and its time, and these
+options: let videos finish, change while paused, always start with the first wallpaper, and show
+that first one at startup only. **Overrides** replace the global scaling, volume, audio-reactive,
+mouse, parallax and particle settings while the playlist runs; a wallpaper's own override still wins.
+
+The renderer cannot blend wallpapers, so the app draws transitions (`src/transitions/`): it covers
+the monitor with a still of the old wallpaper, restarts the renderer underneath, then animates the
+still away. The still is the frame the renderer saves shortly after it starts (`--screenshot`), so a
+moving scene can jump slightly when a transition begins. A change takes about 2 s longer than the
+transition time, while the new renderer takes over.
+
+Transitions need a Wayland compositor with layer shell (not KDE Plasma or GNOME, not X11) and a
+`linux-wallpaperengine` with `--layer`. Elsewhere the wallpaper just switches. Stretched and window
+mode playlists do not animate.
+
+Available: none, none (less flicker), random, fade, fade to black, horizontal and vertical slide,
+horizontal and vertical fade. To add one, add a `Transition` variant and describe its frames.
 
 ## Stretching across monitors
 

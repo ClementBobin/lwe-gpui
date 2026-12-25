@@ -33,11 +33,19 @@ const ROW: f32 = 28.;
 impl Shell {
     /// The filters of the screen that is showing.
     pub(crate) fn current_filters(&self) -> &Filters {
-        if self.page == Page::Workshop { &self.workshop.filters } else { &self.filters }
+        match (self.page, &self.draft) {
+            (Page::Workshop, _) => &self.workshop.filters,
+            (Page::Playlists, Some(draft)) => &draft.filters,
+            _ => &self.filters,
+        }
     }
 
     fn current_filters_mut(&mut self) -> &mut Filters {
-        if self.page == Page::Workshop { &mut self.workshop.filters } else { &mut self.filters }
+        match (self.page, &mut self.draft) {
+            (Page::Workshop, _) => &mut self.workshop.filters,
+            (Page::Playlists, Some(draft)) => &mut draft.filters,
+            _ => &mut self.filters,
+        }
     }
 
     /// The Workshop asks Steam again when its filters change; Installed just redraws.
@@ -211,7 +219,10 @@ impl Shell {
                         .child(if desc { "Descending" } else { "Ascending" }),
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.sort_desc = !this.sort_desc;
+                    match (this.page, this.draft.as_mut()) {
+                        (Page::Playlists, Some(draft)) => draft.sort_desc = !draft.sort_desc,
+                        _ => this.sort_desc = !this.sort_desc,
+                    }
                     cx.notify();
                 }))
             });
