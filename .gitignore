@@ -2,3 +2,5 @@ target
 .devenv*
 devenv.local.nix
 .direnv
+/result
+/dist

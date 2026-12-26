@@ -6,6 +6,7 @@
 //! - `ui/`      small reusable pieces (button, artwork, text rows)
 //! - `library`  reads the Steam Workshop folder
 //! - `backend`  starts and stops `linux-wallpaperengine`
+//! - `transitions/` playlist transitions (effects and the overlay that draws them)
 //! - `system/`  talks to the desktop (monitors, tray, Steam Workshop)
 //! - `config`   reads and writes the JSON files in ~/.config/lwe-gpui
 //! - `types/`   data structs and enums
@@ -18,6 +19,7 @@ mod config;
 mod library;
 mod system;
 mod theme;
+mod transitions;
 mod types;
 mod ui;
 mod views;
@@ -43,7 +45,7 @@ fn open_main_window(shell: Entity<Shell>, cx: &mut App) {
 }
 
 fn show_window(shell: &Entity<Shell>, cx: &mut App) {
-    match cx.windows().first().copied() {
+    match cx.windows().into_iter().find_map(|window| window.downcast::<Shell>()) {
         Some(window) => {
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
@@ -51,7 +53,27 @@ fn show_window(shell: &Entity<Shell>, cx: &mut App) {
     }
 }
 
+/// Keeps the MangoHud overlay off this app and the renderers it starts, which inherit this.
+fn disable_mangohud() {
+    let preload = std::env::var("LD_PRELOAD").ok().map(|list| {
+        list.split([':', ' ']).filter(|lib| !lib.is_empty() && !lib.contains("MangoHud")).collect::<Vec<_>>().join(":")
+    });
+    // SAFETY: called first thing in `main`, before any other thread exists.
+    unsafe {
+        std::env::set_var("MANGOHUD", "0");
+        std::env::set_var("DISABLE_MANGOHUD", "1");
+        if let Some(preload) = preload {
+            std::env::set_var("LD_PRELOAD", preload);
+        }
+    }
+}
+
 fn main() {
+    disable_mangohud();
+    // Started by ourselves to talk to Steam: no window, no tray.
+    if system::steam::run_helper_if_asked() {
+        return;
+    }
     let (commands, receiver) = async_channel::unbounded::<Command>();
     // Started before the window, so we know whether closing the window may keep the app alive.
     let tray = Settings::load().tray_enabled.then(|| Tray::start(commands)).flatten();
@@ -80,14 +102,20 @@ fn main() {
             })
             .detach();
 
-            Shell::new(cx, tray)
+            let mut shell = Shell::new(cx, tray);
+            shell.run_startup();
+            shell
         });
 
         // Closing the last window quits, unless the tray keeps the app running.
         let observed = shell.clone();
-        cx.on_window_closed(move |cx, _| {
-            let keep_running = in_tray && observed.read(cx).settings.run_in_background;
-            if cx.windows().is_empty() && !keep_running {
+        cx.on_window_closed(move |cx, closed| {
+            let shell = observed.read(cx);
+            let keep_running = in_tray && shell.settings.run_in_background;
+            // Transition overlays are windows too; only closing the main window counts.
+            let main_closed = shell.focus_window == Some(closed);
+            let main_open = cx.windows().into_iter().any(|window| window.downcast::<Shell>().is_some());
+            if (main_closed || cx.windows().is_empty() && shell.focus_window.is_some()) && !main_open && !keep_running {
                 cx.quit();
             }
         })

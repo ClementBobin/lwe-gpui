@@ -39,7 +39,7 @@ pub fn text_field(
     };
     div()
         .id(id)
-        .track_focus(focus)
+        .track_focus(&focus.clone().tab_index(0).tab_stop(true))
         .w(px(width))
         .px_3()
         .py_1()
@@ -70,7 +70,7 @@ pub fn search_field(
     };
     div()
         .id(id)
-        .track_focus(focus)
+        .track_focus(&focus.clone().tab_index(0).tab_stop(true))
         .w(px(width))
         .h(px(40.))
         .flex()

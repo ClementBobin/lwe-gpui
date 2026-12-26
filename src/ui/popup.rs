@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{AnyView, App, Context, Div, ElementId, Render, SharedString, Stateful, Window, div, prelude::*, px, rgb};
 
 use crate::{theme, ui::icon};
@@ -17,6 +18,7 @@ pub fn popup_rule() -> Div {
 pub fn popup_item(id: impl Into<ElementId>, selected: bool, content: Div) -> Stateful<Div> {
     div()
         .id(id)
+        .keyboard()
         .flex()
         .flex_none()
         .items_center()

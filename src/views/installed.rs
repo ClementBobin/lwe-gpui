@@ -1,25 +1,30 @@
+use crate::ui::keyboard::grid_move;
 use gpui::{
     ClickEvent, Context, Div, FontWeight, KeyDownEvent, Stateful, Window, div, hsla, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb, uniform_list,
+    linear_gradient, prelude::*, px, rgb, uniform_list, ScrollStrategy,
 };
 
 use std::collections::HashMap;
 
 use crate::{
     app::Shell,
+    system::steam,
     theme,
     types::{
-        AgeRating, Compat, FilterGroup, KINDS, LibrarySort, Wallpaper, is_category_tag, kind_label, normalize,
+        AgeRating, Compat, FilterGroup, Filters, KINDS, LibrarySort, Wallpaper, is_category_tag, kind_label, normalize,
     },
-    ui::{artwork, edit_text, ghost_button, heading, icon, search_field},
+    ui::{artwork, edit_text, ghost_button, heading, icon, pill, search_field},
     views::filters::{FilterOption, FilterSection},
 };
 
 impl Shell {
     /// One square wallpaper tile in the grid, `side` px wide.
-    fn card(&self, index: usize, side: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn card(&self, index: usize, side: f32, cursor: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let wallpaper = &self.library[index];
         let selected = self.selected == Some(index);
+        let hidden = self.hidden.contains(&wallpaper.key());
+        let ticked = self.checked.contains(&wallpaper.key());
+        let multi = self.multi_select;
         let playing = self.screens.iter().any(|&(_, wallpaper)| wallpaper == index);
         let compat = self
             .compat
@@ -34,7 +39,14 @@ impl Shell {
             .rounded_xl()
             .overflow_hidden()
             .border_2()
-            .border_color(if selected { rgb(theme::accent()).into() } else { hsla(0., 0., 0., 0.) })
+            .border_color(if cursor {
+                rgb(theme::fg()).into()
+            } else if selected || ticked {
+                rgb(theme::accent()).into()
+            } else {
+                hsla(0., 0., 0., 0.)
+            })
+            .opacity(if hidden { 0.55 } else { 1. })
             .cursor_pointer()
             .child(artwork(wallpaper, index, self.settings.animate_previews))
             .child(
@@ -56,8 +68,26 @@ impl Shell {
                     .truncate()
                     .child(wallpaper.title.clone()),
             )
+            // Hidden wallpapers (only seen in the hidden view) carry a crossed eye.
+            .children((hidden && !multi).then(|| {
+                div().absolute().top_2().left_2().child(icon("eye-off", 16., 0xffffff))
+            }))
+            // Select mode: a box in the top left corner.
+            .children(multi.then(|| {
+                div()
+                    .absolute()
+                    .top_2()
+                    .left_2()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .bg(hsla(0., 0., 0., 0.55))
+                    .child(icon(if ticked { "square-check" } else { "square" }, 18., if ticked { theme::accent() } else { 0xffffff }))
+            }))
             // Top left: this wallpaper is playing on a monitor.
-            .children(playing.then(|| {
+            .children((playing && !multi && !hidden).then(|| {
                 div()
                     .absolute()
                     .top_2()
@@ -83,9 +113,40 @@ impl Shell {
                     .border_color(hsla(0., 0., 0., 0.5))
             }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.select(index);
+                this.open_card(index);
                 cx.notify();
             }))
+    }
+
+    /// A click or Enter on a tile: ticks it in Select mode, else shows its details.
+    fn open_card(&mut self, index: usize) {
+        if self.multi_select {
+            let key = self.library[index].key();
+            if !self.checked.remove(&key) {
+                self.checked.insert(key);
+            }
+        } else {
+            self.select(index);
+        }
+    }
+
+    /// Arrows, Home and End move in the grid; Enter or Space opens the tile.
+    fn on_grid_key(&mut self, key: &str, shown: &[usize], columns: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = shown.len().checked_sub(1) else { return };
+        let at = self.grid_cursor.min(last);
+        if let Some(next) = grid_move(key, at, columns, shown.len()) {
+            self.grid_cursor = next;
+            self.grid_scroll.scroll_to_item(next / columns.max(1), ScrollStrategy::Nearest);
+        } else if key == "enter" || key == "space" {
+            self.open_card(shown[at]);
+            if !self.multi_select {
+                window.focus(&self.details_focus, cx);
+            }
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// "3840x2160", or "Unknown" until the size has been read (or when there is no image or video).
@@ -97,9 +158,8 @@ impl Shell {
     }
 
     /// Whether the wallpaper at library position `index` passes every filter.
-    fn passes_filters(&self, index: usize) -> bool {
+    fn passes_filters(&self, index: usize, filters: &Filters) -> bool {
         let wallpaper = &self.library[index];
-        let filters = &self.filters;
         if filters.count() == 0 {
             return true;
         }
@@ -113,10 +173,27 @@ impl Shell {
     }
 
     /// Library positions that pass the filters and the search, in the chosen order.
-    fn shown_wallpapers(&self) -> Vec<usize> {
-        let query = self.library_applied.trim().to_lowercase();
-        let mut shown: Vec<usize> = (0..self.library.len())
-            .filter(|&i| self.passes_filters(i))
+    /// Hidden wallpapers only show in the hidden view, and then they are the only ones.
+    pub(crate) fn shown_wallpapers(&self) -> Vec<usize> {
+        let offered = (0..self.library.len())
+            .filter(|&i| self.hidden.contains(&self.library[i].key()) == self.view_hidden)
+            .collect();
+        self.arrange(offered, &self.filters, &self.library_applied, self.library_sort, self.sort_desc)
+    }
+
+    /// Filters, searches and sorts library positions.
+    pub(crate) fn arrange(
+        &self,
+        offered: Vec<usize>,
+        filters: &Filters,
+        query: &str,
+        sort: LibrarySort,
+        descending: bool,
+    ) -> Vec<usize> {
+        let query = query.trim().to_lowercase();
+        let mut shown: Vec<usize> = offered
+            .into_iter()
+            .filter(|&i| self.passes_filters(i, filters))
             .filter(|&i| query.is_empty() || self.library[i].title.to_lowercase().contains(&query))
             .collect();
         // What is not read yet counts as 0, so it sorts last when descending.
@@ -124,7 +201,7 @@ impl Shell {
             self.meta.get(&self.library[i].key()).map_or(0, read)
         };
         shown.sort_by_cached_key(|&i| {
-            let primary = match self.library_sort {
+            let primary = match sort {
                 LibrarySort::Name => 0,
                 LibrarySort::DateAdded => number(i, |meta| meta.added),
                 LibrarySort::Size => number(i, |meta| meta.size_bytes),
@@ -132,14 +209,14 @@ impl Shell {
             };
             (primary, self.library[i].title.to_lowercase())
         });
-        if self.sort_desc {
+        if descending {
             shown.reverse();
         }
         shown
     }
 
     /// The categories of the Installed filter menu, built from what the library holds.
-    fn installed_filter_sections(&self) -> Vec<FilterSection> {
+    pub(crate) fn installed_filter_sections(&self) -> Vec<FilterSection> {
         // Tags: every distinct tag, A to Z, without the ones that have their own category.
         let mut tags: HashMap<String, String> = HashMap::new();
         for wallpaper in &self.library {
@@ -209,8 +286,67 @@ impl Shell {
         ]
     }
 
+    /// The bar of select mode: how many are ticked, select all / none, and Hide or Show.
+    fn selection_bar(&self, shown_keys: &[String], cx: &mut Context<Self>) -> Div {
+        let count = self.checked.len();
+        let all = shown_keys.to_vec();
+        let hide = !self.view_hidden;
+        let ticked: Vec<String> = self.checked.iter().cloned().collect();
+        let action = pill(
+            "selection-action",
+            if hide { "eye-off" } else { "eye" },
+            if hide { format!("Hide {count}") } else { format!("Show {count} again") },
+            false,
+            count > 0,
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if !ticked.is_empty() {
+                this.set_hidden_for(ticked.clone(), hide);
+                cx.notify();
+            }
+        }));
+        div()
+            .flex()
+            .justify_center()
+            .items_center()
+            .gap_2()
+            .child(div().text_color(rgb(theme::muted())).child(format!("{count} selected")))
+            .child(pill("select-all", "square-check", "Select all shown", false, false).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.checked = all.iter().cloned().collect();
+                    cx.notify();
+                },
+            )))
+            .child(pill("select-none", "x", "Clear", false, false).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.checked.clear();
+                cx.notify();
+            })))
+            .child(action)
+            .child(self.unsubscribe_selection(cx))
+    }
+
+    /// Mass unsubscribe of the ticked wallpapers, on the second press.
+    fn unsubscribe_selection(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let ids: Vec<String> = self.checked.iter().filter(|key| steam::is_item_id(key)).cloned().collect();
+        let count = ids.len();
+        let armed = self.unsubscribe_armed.as_ref() == Some(&ids);
+        let label = if armed {
+            format!("Click again to unsubscribe {count}")
+        } else {
+            format!("Unsubscribe {count}")
+        };
+        pill("selection-unsubscribe", "trash", label, false, armed).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                if count > 0 {
+                    this.press_unsubscribe(ids.clone(), cx);
+                }
+            },
+        ))
+    }
+
     pub(crate) fn installed(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let shown = self.shown_wallpapers();
+        let shown_keys: Vec<String> = shown.iter().map(|&i| self.library[i].key()).collect();
 
         let details = if self.selected.is_some() { theme::DETAILS_WIDTH } else { 0. };
         let width = f32::from(window.viewport_size().width)
@@ -222,7 +358,9 @@ impl Shell {
         let side = ((width - (columns - 1) as f32 * theme::GAP) / columns as f32).max(80.);
         let row_height = side + theme::GAP;
         let rows = shown.len().div_ceil(columns);
-        let source = if self.real { "Wallpapers downloaded to your system" } else { "Placeholder wallpapers (no Steam library found)" };
+        let source = if self.view_hidden {
+            "Hidden wallpapers. They stay installed and are skipped by Random."
+        } else if self.real { "Wallpapers downloaded to your system" } else { "Placeholder wallpapers (no Steam library found)" };
 
         let search = search_field(
             "installed-search",
@@ -254,6 +392,8 @@ impl Shell {
             cx,
         );
 
+        let (count, keys_shown) = (shown.len(), shown.clone());
+
         div()
             .size_full()
             .flex()
@@ -267,38 +407,79 @@ impl Shell {
                     .justify_between()
                     .items_start()
                     .child(heading("Installed", source))
-                    .child(ghost_button("refresh-library", "refresh", "Refresh").on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            this.refresh_library();
-                            cx.notify();
-                        },
-                    ))),
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            // The way in is in Settings; only the way out shows here.
+                            .children(self.view_hidden.then(|| {
+                                pill("view-hidden", "eye", "Back to library", false, true).on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.show_hidden(false);
+                                        cx.notify();
+                                    },
+                                ))
+                            }))
+                            .child(
+                                pill("select-mode", "square-check", "Select", false, self.multi_select).on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.multi_select = !this.multi_select;
+                                        this.checked.clear();
+                                        this.selected = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(ghost_button("refresh-library", "refresh", "Refresh").on_click(cx.listener(
+                                |this, _: &ClickEvent, _, cx| {
+                                    this.unsubscribed.clear();
+                                    this.refresh_library();
+                                    cx.notify();
+                                },
+                            ))),
+                    ),
             )
             .child(div().flex().justify_center().items_center().gap_2().child(search).child(filter).child(sort))
+            .children(self.multi_select.then(|| self.selection_bar(&shown_keys, cx)))
+            .children(self.steam_line().map(|line| line.flex().justify_center()))
             .child(
-                // Only the visible rows are built, so large libraries stay cheap.
-                uniform_list(
-                    "grid",
-                    rows,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .map(|row| {
-                                let cards: Vec<_> = shown
-                                    .iter()
-                                    .skip(row * columns)
-                                    .take(columns)
-                                    .map(|&i| this.card(i, side, cx))
-                                    .collect();
-                                div()
-                                    .h(px(row_height))
-                                    .flex()
-                                    .gap(px(theme::GAP))
-                                    .children(cards)
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1(),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .track_focus(&self.grid_focus)
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        this.on_grid_key(&event.keystroke.key, &keys_shown, columns, window, cx);
+                    }))
+                    .child(
+                        // Only the visible rows are built, so large libraries stay cheap.
+                        uniform_list(
+                            "grid",
+                            rows,
+                            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                                let cursor = this.grid_focus.is_focused(window).then(|| this.grid_cursor.min(count.saturating_sub(1)));
+                                range
+                                    .map(|row| {
+                                        let cards: Vec<_> = shown
+                                            .iter()
+                                            .skip(row * columns)
+                                            .take(columns)
+                                            .enumerate()
+                                            .map(|(column, &i)| this.card(i, side, cursor == Some(row * columns + column), cx))
+                                            .collect();
+                                        div()
+                                            .h(px(row_height))
+                                            .flex()
+                                            .gap(px(theme::GAP))
+                                            .children(cards)
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.grid_scroll)
+                        .flex_1(),
+                    ),
             )
     }
 }

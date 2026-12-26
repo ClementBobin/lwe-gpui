@@ -1,22 +1,27 @@
-use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, prelude::*, px, rgb};
-
-use crate::{
-    app::{ApplyTarget, DetailsMenu, Shell},
-    system::meta::format_size,
-    theme,
-    types::{Compat, Scaling, WallpaperOverride},
-    ui::{artwork, close_button, fact_icon, icon, row, switch, tooltip},
+use crate::ui::keyboard::Keyboard as _;
+use gpui::{
+    ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, PathPromptOptions, Stateful, Window, div, prelude::*,
+    px, rgb,
 };
 
-/// A divider line between the blocks of the panel.
-fn divider() -> Div {
-    div().h(px(1.)).w_full().flex_none().bg(rgb(theme::line()))
-}
+use crate::{
+    views::card,
+    config,
+    system::{steam, workshop},
+    app::{ApplyTarget, DetailsMenu, Shell},
+    theme,
+    types::{
+        Compat, Scaling, WallpaperOverride,
+        properties::{Kind, Property, bool_text, color_hex, color_text, number_text, parse_color},
+    },
+    ui::{artwork, button, close_button, icon, icon_button, row, row_with, edit_text, stepper, switch, tag_chips, text_field, tooltip},
+};
 
 /// A bordered selector button that opens an inline list.
-fn select(id: &'static str, open: bool, content: Div) -> Stateful<Div> {
+fn select(id: impl Into<ElementId>, open: bool, content: Div) -> Stateful<Div> {
     div()
         .id(id)
+        .keyboard()
         .flex()
         .items_center()
         .gap_2()
@@ -36,6 +41,7 @@ fn select(id: &'static str, open: bool, content: Div) -> Stateful<Div> {
 fn option(id: (&'static str, usize), selected: bool, content: Div) -> Stateful<Div> {
     div()
         .id(id)
+        .keyboard()
         .flex()
         .items_center()
         .justify_between()
@@ -55,20 +61,14 @@ fn dot(color: u32) -> Div {
 
 impl Shell {
     /// The side panel for the selected wallpaper.
-    pub(crate) fn details(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn details(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let wallpaper = &self.library[index];
         let key = wallpaper.key();
         let overrides = self.overrides.get(&key).cloned().unwrap_or_default();
         let meta = self.meta.get(&key);
         let playing_anywhere = self.screens.iter().any(|&(_, w)| w == index);
 
-        let cover = div()
-            .relative()
-            .h(px(theme::DETAILS_WIDTH - 32.))
-            .flex_none()
-            .rounded_xl()
-            .overflow_hidden()
-            .child(artwork(wallpaper, index, self.settings.animate_previews));
+        let cover = card::cover(artwork(wallpaper, index, self.settings.animate_previews));
 
         // Outside the scrolling part, so it stays put whatever the scroll position.
         let close = close_button("close").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -76,14 +76,44 @@ impl Shell {
             this.menu = None;
             this.popup = None;
             this.uninstall_armed = None;
+            this.unsubscribe_armed = None;
             cx.notify();
         }));
 
-        let title = div()
-            .flex()
-            .flex_col()
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child(wallpaper.title.clone()))
-            .child(div().text_color(rgb(theme::muted())).child(format!("by {}", wallpaper.author)));
+        // What Steam knows about it (rating, author, subscribers), once it has answered.
+        let info = self.workshop.installed.get(&key);
+        let details = info.and_then(Option::as_ref);
+        let rating = details.map(|item| card::rating_row(item.rating).into_any_element());
+        let author = match details.filter(|item| !item.creator.is_empty()) {
+            Some(item) => self.creator_row(item.creator.clone(), cx).into_any_element(),
+            None => div().text_color(rgb(theme::muted())).child(format!("by {}", wallpaper.author)).into_any_element(),
+        };
+        let title = card::title_block(wallpaper.title.clone(), rating, Some(author));
+
+        // Offline until asked: the panel shows the local files only.
+        let loading = matches!(info, Some(None));
+        let load_info = (loading || self.can_load_installed_info(&key)).then(|| {
+            let id = key.clone();
+            let label = if loading { "Loading Steam info..." } else { "Load Steam info" };
+            button("load-steam-info", label, false).justify_center().on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| this.load_installed_info(id.clone(), cx),
+            ))
+        });
+
+        let open_in_steam = steam::is_item_id(&key).then(|| {
+            let id = key.clone();
+            icon_button("open-in-steam", "external-link")
+                .border_1()
+                .border_color(rgb(theme::line()))
+                .tooltip(tooltip("Open in Steam"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.steam_note = match workshop::open_in_steam(&id) {
+                        Ok(()) => "Opened in Steam.".to_string(),
+                        Err(error) => error,
+                    };
+                    cx.notify();
+                }))
+        });
 
         // Uninstall: the first press arms it (the icon turns red), the second one deletes the folder.
         // Placeholder wallpapers have no folder, so they get no button.
@@ -91,6 +121,7 @@ impl Shell {
         let uninstall = wallpaper.dir.is_some().then(|| {
             div()
                 .id("uninstall")
+                .keyboard()
                 .size(px(32.))
                 .flex_none()
                 .flex()
@@ -117,7 +148,33 @@ impl Shell {
                 }))
         });
 
-        // Apply with its monitor chevron, Stop and Uninstall.
+        // Hide (or show again): the wallpaper leaves the grid and the random picks, nothing is deleted.
+        let is_hidden = self.hidden.contains(&key);
+        let hide = div()
+            .id("hide")
+            .keyboard()
+            .size(px(32.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .bg(rgb(theme::card()))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::raised())))
+            .child(icon(if is_hidden { "eye" } else { "eye-off" }, 14., theme::muted()))
+            .tooltip(tooltip(if is_hidden { "Show again" } else { "Hide from the library" }))
+            .on_click(cx.listener({
+                let key = key.clone();
+                move |this, _: &ClickEvent, _, cx| {
+                    this.set_hidden_for(vec![key.clone()], !is_hidden);
+                    cx.notify();
+                }
+            }));
+
+        // Apply with its monitor chevron, Stop, Hide, Open in Steam and Uninstall.
         let apply_row = div()
             .flex()
             .gap_1()
@@ -125,6 +182,7 @@ impl Shell {
             .child(
                 div()
                     .id("stop")
+                    .keyboard()
                     .size(px(32.))
                     .flex_none()
                     .flex()
@@ -146,6 +204,8 @@ impl Shell {
                         cx.notify();
                     })),
             )
+            .child(hide)
+            .children(open_in_steam)
             .children(uninstall);
 
         // Type / Resolution / Size.
@@ -156,69 +216,43 @@ impl Shell {
         let resolution = meta
             .and_then(|m| m.resolution)
             .map_or("N/A".to_string(), |(width, height)| format!("{width}x{height}"));
-        let mut facts = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(fact_icon("layers", "Type", kind))
-            .child(fact_icon("monitor", "Resolution", resolution));
-        if let Some(size) = meta.map(|m| m.size_bytes).filter(|&b| b > 0) {
-            facts = facts.child(fact_icon("hard-drive", "Size", format_size(size)));
-        }
+        let facts = card::facts(
+            kind,
+            resolution,
+            details.map(|item| item.subscribers),
+            meta.map_or(0, |m| m.size_bytes),
+        );
 
         // Tags as chips.
-        let tags: Vec<&str> = wallpaper.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
-        let tags_block = (!tags.is_empty()).then(|| {
-            div().flex().flex_col().gap_2().child(div().text_color(rgb(theme::muted())).child("Tags")).child(
-                div().flex().flex_wrap().gap_1().children(tags.into_iter().map(|tag| {
-                    div()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_full()
-                        .text_xs()
-                        .bg(rgb(theme::raised()))
-                        .border_1()
-                        .border_color(rgb(theme::line()))
-                        .child(tag.to_string())
-                })),
-            )
-        });
+        let tags_block =
+            tag_chips(wallpaper.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).collect());
 
         let compat_block = self.compat_block(&key, cx);
         let settings_block = self.wallpaper_settings(index, &key, &overrides, cx);
+        let properties_block = self.properties_block(&key, &overrides, window, cx);
 
-        div()
-            .id("details-panel")
-            .relative()
-            .w(px(theme::DETAILS_WIDTH))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::card()))
-            .border_l_1()
-            .border_color(rgb(theme::line()))
-            .child(
-                div()
-                    .id("details-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .p_4()
-                    .child(cover)
-                    .child(title)
-                    .child(apply_row)
-                    .child(divider())
-                    .child(facts)
-                    .children(tags_block)
-                    .child(divider())
-                    .child(compat_block)
-                    .child(divider())
-                    .child(settings_block),
-            )
-            .child(close)
+        // Only Steam's own copies are subscriptions (not local folders or steamcmd downloads).
+        let subscribed = steam::is_item_id(&key)
+            && wallpaper.dir.as_ref().is_some_and(|dir| !dir.starts_with(config::data_dir()));
+        let unsubscribe = subscribed.then(|| self.unsubscribe_button(key.clone(), cx));
+
+        let mut content = vec![cover.into_any_element(), title.into_any_element(), apply_row.into_any_element()];
+        content.extend(load_info.map(IntoElement::into_any_element));
+        content.extend(unsubscribe.map(IntoElement::into_any_element));
+        content.extend(self.steam_line().map(IntoElement::into_any_element));
+        content.push(card::divider().into_any_element());
+        content.push(facts.into_any_element());
+        content.extend(tags_block.map(IntoElement::into_any_element));
+        content.extend(details.and_then(|item| card::description(&item.description)).map(IntoElement::into_any_element));
+        content.push(card::divider().into_any_element());
+        content.push(compat_block.into_any_element());
+        content.push(card::divider().into_any_element());
+        content.push(settings_block.into_any_element());
+        if let Some(block) = properties_block {
+            content.push(card::divider().into_any_element());
+            content.push(block.into_any_element());
+        }
+        card::panel("details-panel", content, close, &self.details_focus, &self.details_scroll)
     }
 
     /// The Compatibility row: a status selector and, for automatic results, what was found.
@@ -286,6 +320,352 @@ impl Shell {
             .children(findings)
     }
 
+    /// The collapsible "Properties" block: what the wallpaper's author made adjustable. Each
+    /// change is stored in this wallpaper's overrides and passed with `--set-property`.
+    fn properties_block(
+        &self,
+        key: &str,
+        current: &WallpaperOverride,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let found = self.properties.get(key)?;
+        if found.items.is_empty() {
+            return None;
+        }
+        let header = div()
+            .id("properties-toggle")
+            .keyboard()
+            .flex()
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(rgb(theme::muted()))
+                    .child(icon("sliders-horizontal", 14., theme::muted()))
+                    .child("Properties"),
+            )
+            .child(icon(if self.properties_open { "chevron-up" } else { "chevron-down" }, 14., theme::muted()))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.properties_open = !this.properties_open;
+                cx.notify();
+            }));
+        if !self.properties_open {
+            return Some(div().child(header));
+        }
+
+        let mut body = div().flex().flex_col().gap_3();
+        for (i, property) in found.items.iter().enumerate() {
+            if !found.visible(property, &current.properties) {
+                continue;
+            }
+            if let Some(heading) = &property.heading {
+                body = body.child(div().text_xs().font_weight(FontWeight::BOLD).child(heading.clone()));
+            }
+            body = body.child(self.property_row(i, property, key, current, cx));
+            if self.menu == Some(DetailsMenu::Property(i)) {
+                body = body.children(self.property_editor(property, key, current, window, cx));
+            }
+        }
+        let reset = (!current.properties.is_empty()).then(|| {
+            let key = key.to_string();
+            div()
+                .id("reset-properties")
+                .keyboard()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .h(px(32.))
+                .rounded_lg()
+                .cursor_pointer()
+                .text_color(rgb(theme::muted()))
+                .hover(|style| style.bg(rgb(theme::raised())).text_color(rgb(theme::fg())))
+                .child(icon("rotate-ccw", 14., theme::muted()))
+                .child("Reset Properties")
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_override(&key, |o| o.properties.clear());
+                    this.commit_playback();
+                    cx.notify();
+                }))
+        });
+        Some(div().flex().flex_col().gap_3().child(header).child(body).children(reset))
+    }
+
+    /// One property with the control that suits its kind.
+    fn property_row(&self, i: usize, property: &Property, key: &str, current: &WallpaperOverride, cx: &mut Context<Self>) -> Div {
+        let label = div().min_w_0().truncate().child(property.label.clone());
+        let stored = current.properties.get(&property.key).cloned();
+        let default = property.default_text();
+        let (wallpaper, name) = (key.to_string(), property.key.clone());
+        match &property.kind {
+            Kind::Bool { .. } => {
+                let on = stored.as_deref().unwrap_or(&default) == "1";
+                row_with(label, switch(("property-switch", i), on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_property(&wallpaper, &name, bool_text(!on), &default);
+                    this.commit_playback();
+                    cx.notify();
+                })))
+            }
+            Kind::Slider { min, max, step, .. } => {
+                let (min, max, step) = (*min, *max, *step);
+                let value = stored.as_deref().unwrap_or(&default).parse::<f64>().unwrap_or(min).clamp(min, max);
+                let steps = (((max - min) / step).round() as usize).clamp(1, 50);
+                let fraction = if max > min { ((value - min) / (max - min)) as f32 } else { 0. };
+                let (on_set, on_commit) = (cx.entity(), cx.entity());
+                let (set_wallpaper, set_name, set_default) = (wallpaper, name, default);
+                let control = stepper(
+                    "property-slider",
+                    i,
+                    fraction,
+                    104.,
+                    steps,
+                    move |stop, _, app| {
+                        // The stop's position, rounded to the author's step.
+                        let raw = min + (max - min) * stop as f64 / steps as f64;
+                        let snapped = (min + ((raw - min) / step).round() * step).clamp(min, max);
+                        on_set.update(app, |this, cx| {
+                            this.set_property(&set_wallpaper, &set_name, number_text(snapped), &set_default);
+                            cx.notify();
+                        });
+                    },
+                    move |_, app| {
+                        on_commit.update(app, |this, cx| {
+                            this.commit_playback();
+                            cx.notify();
+                        });
+                    },
+                );
+                row_with(
+                    label,
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(control)
+                        .child(div().w(px(44.)).flex_none().text_right().child(number_text(value))),
+                )
+            }
+            Kind::Color { .. } => {
+                let value = stored.unwrap_or(default);
+                let shown = parse_color(&value).map_or(0, |(channels, _)| color_hex(channels));
+                let open = self.menu == Some(DetailsMenu::Property(i));
+                let swatch = div().w(px(36.)).h(px(16.)).rounded_sm().bg(rgb(shown));
+                row_with(
+                    label,
+                    select(("property-color", i), open, swatch).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_property_editor(i, value.clone());
+                        cx.notify();
+                    })),
+                )
+            }
+            Kind::Text { .. } | Kind::Path { .. } => {
+                let value = stored.unwrap_or(default);
+                let text = if value.is_empty() { "Not set".to_string() } else { value.clone() };
+                let open = self.menu == Some(DetailsMenu::Property(i));
+                row_with(
+                    label,
+                    select(("property-text", i), open, div().max_w(px(120.)).truncate().child(text)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.toggle_property_editor(i, value.clone());
+                            cx.notify();
+                        },
+                    )),
+                )
+            }
+            Kind::Combo { options, .. } => {
+                let chosen = stored.unwrap_or(default);
+                let text = options.iter().find(|(_, value)| *value == chosen).map_or(chosen.clone(), |(label, _)| label.clone());
+                let open = self.menu == Some(DetailsMenu::Property(i));
+                row_with(
+                    label,
+                    select(("property-select", i), open, div().max_w(px(120.)).truncate().child(text)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.menu = if this.menu == Some(DetailsMenu::Property(i)) { None } else { Some(DetailsMenu::Property(i)) };
+                            cx.notify();
+                        },
+                    )),
+                )
+            }
+        }
+    }
+
+    /// Opens or closes the editor under a property, starting from its current value.
+    fn toggle_property_editor(&mut self, i: usize, value: String) {
+        let open = self.menu == Some(DetailsMenu::Property(i));
+        self.menu = (!open).then_some(DetailsMenu::Property(i));
+        // Colors are typed as hex.
+        self.property_draft = match parse_color(&value) {
+            Some((channels, _)) if value.contains(' ') => format!("#{:06x}", color_hex(channels)),
+            _ => value,
+        };
+    }
+
+    /// Stores a value and restarts the renderer so it shows.
+    fn apply_property(&mut self, key: &str, name: &str, value: String, default: &str, cx: &mut Context<Self>) {
+        self.set_property(key, name, value, default);
+        self.commit_playback();
+        cx.notify();
+    }
+
+    /// What opens under a combo, color, text or path property.
+    fn property_editor(
+        &self,
+        property: &Property,
+        key: &str,
+        current: &WallpaperOverride,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let value = current.properties.get(&property.key).cloned().unwrap_or_else(|| property.default_text());
+        let panel = div().flex().flex_col().gap_2().p_2().rounded_lg().bg(rgb(theme::bg())).border_1().border_color(rgb(theme::line()));
+        let target = || (key.to_string(), property.key.clone(), property.default_text());
+        match &property.kind {
+            Kind::Bool { .. } | Kind::Slider { .. } => None,
+            Kind::Combo { options, .. } => Some(panel.gap_0().children(options.iter().enumerate().map(|(j, (label, choice))| {
+                let (wallpaper, name, default) = target();
+                let choice_value = choice.clone();
+                option(("property-option", j), *choice == value, div().child(label.clone())).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.menu = None;
+                        this.apply_property(&wallpaper, &name, choice_value.clone(), &default, cx);
+                    },
+                ))
+            }))),
+            Kind::Color { default, alpha } => {
+                let alpha = *alpha;
+                let rgb_now = parse_color(&value).map_or(*default, |(channels, _)| channels);
+                const PRESETS: [u32; 8] = [0xffffff, 0x000000, 0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x3b82f6, 0xa855f7];
+                let presets = div().flex().justify_between().children(PRESETS.iter().enumerate().map(|(j, &hex)| {
+                    let (wallpaper, name, default) = target();
+                    let channels = [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xff) / 255.);
+                    div()
+                        .id(("property-preset", j))
+                        .keyboard_outline()
+                        .size(px(20.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(theme::line()))
+                        .bg(rgb(hex))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.property_draft = format!("#{hex:06x}");
+                            this.apply_property(&wallpaper, &name, color_text(channels, alpha), &default, cx);
+                        }))
+                }));
+                let channels = [("property-red", "R"), ("property-green", "G"), ("property-blue", "B")]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(channel, (id, label))| {
+                        let (wallpaper, name, default) = target();
+                        let (on_set, on_commit) = (cx.entity(), cx.entity());
+                        // 51 stops of 5 on the 0-255 scale.
+                        let control = stepper(
+                            id,
+                            0,
+                            rgb_now[channel] as f32,
+                            180.,
+                            51,
+                            move |stop, _, app| {
+                                let mut next = rgb_now;
+                                next[channel] = stop as f64 / 51.;
+                                on_set.update(app, |this, cx| {
+                                    this.property_draft = format!("#{:06x}", color_hex(next));
+                                    this.set_property(&wallpaper, &name, color_text(next, alpha), &default);
+                                    cx.notify();
+                                });
+                            },
+                            move |_, app| {
+                                on_commit.update(app, |this, cx| {
+                                    this.commit_playback();
+                                    cx.notify();
+                                });
+                            },
+                        );
+                        row_with(div().child(label), control)
+                    })
+                    .collect::<Vec<_>>();
+                let hex = self.property_input(property, key, "#rrggbb", window, cx);
+                Some(panel.child(presets).children(channels).child(hex))
+            }
+            Kind::Text { .. } => Some(panel.child(self.property_input(property, key, "Type, then press Enter", window, cx))),
+            Kind::Path { directory, .. } => {
+                let directory = *directory;
+                let (wallpaper, name, default) = target();
+                let browse = select("property-browse", false, div().child("Browse...")).on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        let chosen = cx.prompt_for_paths(PathPromptOptions {
+                            files: !directory,
+                            directories: directory,
+                            multiple: false,
+                            prompt: None,
+                        });
+                        let (wallpaper, name, default) = (wallpaper.clone(), name.clone(), default.clone());
+                        cx.spawn(async move |this, cx| {
+                            if let Ok(Ok(Some(paths))) = chosen.await
+                                && let Some(path) = paths.first()
+                            {
+                                let path = path.to_string_lossy().into_owned();
+                                let _ = this.update(cx, |this, cx| {
+                                    this.property_draft = path.clone();
+                                    this.apply_property(&wallpaper, &name, path, &default, cx);
+                                });
+                            }
+                        })
+                        .detach();
+                    },
+                ));
+                let input = self.property_input(property, key, "Path, then press Enter", window, cx);
+                Some(panel.child(input).child(browse))
+            }
+        }
+    }
+
+    /// The typed box of a color, text or path property. Enter applies it, Ctrl+V pastes.
+    fn property_input(
+        &self,
+        property: &Property,
+        key: &str,
+        placeholder: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (wallpaper, name, default) = (key.to_string(), property.key.clone(), property.default_text());
+        let color = match property.kind {
+            Kind::Color { alpha, .. } => Some(alpha),
+            _ => None,
+        };
+        let width = theme::DETAILS_WIDTH - 56.;
+        text_field("property-input", &self.property_focus, &self.property_draft, placeholder, width, window)
+            .overflow_hidden()
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let stroke = &event.keystroke;
+                if stroke.key == "enter" {
+                    let typed = this.property_draft.clone();
+                    let value = match color {
+                        // Anything that is not a color is left in the box to be fixed.
+                        Some(alpha) => match parse_color(&typed) {
+                            Some((channels, own)) => color_text(channels, own.or(alpha)),
+                            None => return,
+                        },
+                        None => typed,
+                    };
+                    this.apply_property(&wallpaper, &name, value, &default, cx);
+                } else if stroke.key == "v" && (stroke.modifiers.control || stroke.modifiers.platform) {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        this.property_draft.extend(text.chars().filter(|c| !c.is_control()));
+                        cx.notify();
+                    }
+                } else if edit_text(&mut this.property_draft, event, 4096) {
+                    cx.notify();
+                }
+            }))
+    }
+
     /// The collapsible "Settings" block: this wallpaper's overrides of the global settings.
     fn wallpaper_settings(&self, index: usize, key: &str, current: &WallpaperOverride, cx: &mut Context<Self>) -> Div {
         let global = &self.settings;
@@ -298,6 +678,7 @@ impl Shell {
 
         let header = div()
             .id("settings-toggle")
+            .keyboard()
             .flex()
             .items_center()
             .justify_between()
@@ -396,6 +777,7 @@ impl Shell {
             let key = key.to_string();
             div()
                 .id("reset-overrides")
+                .keyboard()
                 .flex()
                 .items_center()
                 .justify_center()
