@@ -9,6 +9,25 @@ dev                 # cargo run
 
 With direnv, `direnv allow` enters the shell automatically.
 
+## Try it with Nix
+
+```sh
+nix run github:ClementBobin/lwe-gpui
+```
+
+This builds the app and runs it without installing it (x86_64 Linux, flakes enabled). The first
+run compiles from source. `linux-wallpaperengine` is included; one already on your PATH is used
+instead. On another distro than NixOS, run it through nixGL if the GPU driver is not found.
+Leave "Launch on startup" off for a temporary run: Nix garbage collection removes the build it
+points to.
+
+## Releases
+
+A push to `main` runs the tests and then [semantic-release](https://semantic-release.org), which
+picks the next version from the commit messages: `fix:` gives a patch release, `feat:` a minor one,
+and a `BREAKING CHANGE:` footer a major one. It updates `Cargo.toml` and `CHANGELOG.md`, tags the
+commit and publishes a GitHub release with a Linux archive. Other commit messages release nothing.
+
 ## Layout
 
 ```

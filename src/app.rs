@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use crate::{
+    types::latest_to_stop,
     backend::Backend,
     config, library,
     system::{
@@ -109,6 +110,9 @@ pub struct Shell {
     pub(crate) transitions: TransitionState,
     /// Set while the playlist changes a paused wallpaper, which stays paused.
     keep_paused: bool,
+    /// Set during a rotation: monitors keep their place in `screens`, which is in the order
+    /// the user started them.
+    keep_order: bool,
     last_tick: Instant,
     /// Length of video wallpapers in seconds, by key (`None`: unknown).
     video_seconds: HashMap<String, Option<f64>>,
@@ -325,6 +329,7 @@ impl Shell {
             next_layer: None,
             transitions: TransitionState::default(),
             keep_paused: false,
+            keep_order: false,
             last_tick: Instant::now(),
             video_seconds: HashMap::new(),
             history: Vec::new(),
@@ -1226,24 +1231,47 @@ impl Shell {
         self.status = "No active wallpaper".into();
     }
 
+    /// Stops what was started last and leaves the rest playing. Each call goes one further
+    /// back, until nothing plays.
+    pub(crate) fn stop_latest(&mut self) {
+        let playlist = match (&self.running, &self.layer) {
+            (Some(_), Some(layer)) => layer.monitors.as_slice(),
+            _ => &[],
+        };
+        let names = latest_to_stop(&self.screens, &self.spans, playlist);
+        self.stop_monitors(names);
+    }
+
     /// Stops one monitor and leaves the others playing.
     pub(crate) fn stop_screen(&mut self, name: &str) {
+        self.stop_monitors(vec![name.to_string()]);
+    }
+
+    fn stop_monitors(&mut self, mut names: Vec<String>) {
         // A stretched wallpaper is one renderer, so it stops on all of its monitors.
-        let group = self.spans.iter().find(|group| group.iter().any(|member| member == name)).cloned();
-        let group = group.unwrap_or_else(|| vec![name.to_string()]);
-        self.spans.retain(|span| !span.iter().any(|member| group.contains(member)));
-        self.screens.retain(|(screen, _)| !group.contains(screen));
+        for group in &self.spans {
+            if group.iter().any(|member| names.contains(member)) {
+                names.extend(group.iter().filter(|member| !names.contains(member)).cloned().collect::<Vec<_>>());
+            }
+        }
+        let Some(first) = names.first().cloned() else { return };
+        self.spans.retain(|span| !span.iter().any(|member| names.contains(member)));
+        self.screens.retain(|(screen, _)| !names.contains(screen));
         self.transitions.manual += 1;
-        if group.contains(&self.target_name()) {
+        // A playlist that loses a monitor ends, or its next rotation would start it again.
+        if self.layer.as_ref().is_some_and(|layer| layer.monitors.iter().any(|monitor| names.contains(monitor))) {
             self.layer = None;
             self.running = None;
             self.history.clear();
+        }
+        if self.screens.is_empty() {
+            self.paused = false;
         }
         self.sync_renderers();
         self.status = if self.screens.is_empty() {
             "No active wallpaper".into()
         } else {
-            if group.len() > 1 { format!("Stopped {} monitors", group.len()) } else { format!("Stopped {name}") }.into()
+            if names.len() > 1 { format!("Stopped {} monitors", names.len()) } else { format!("Stopped {first}") }.into()
         };
     }
 
@@ -1416,8 +1444,13 @@ impl Shell {
         self.running = None;
         self.history.clear();
         for name in &names {
-            self.screens.retain(|(screen, _)| screen != name);
-            self.screens.push((name.clone(), index));
+            match self.screens.iter().position(|(screen, _)| screen == name) {
+                Some(at) if self.keep_order => self.screens[at].1 = index,
+                _ => {
+                    self.screens.retain(|(screen, _)| screen != name);
+                    self.screens.push((name.clone(), index));
+                }
+            }
         }
         let title = self.library[index].title.clone();
         let simulated = !self.displays_real || self.library[index].dir.is_none();
@@ -1544,7 +1577,9 @@ impl Shell {
         // A pause survives a change made by the timer.
         self.keep_paused = self.paused && playlist.change_while_paused;
         self.next_layer = Some(self.layer_for(playlist, run.screens));
+        self.keep_order = true;
         self.put(next, run.screens);
+        self.keep_order = false;
         self.next_layer = None;
         self.keep_paused = false;
         if self.shown(run.screens) == Some(next) {
@@ -1676,7 +1711,7 @@ impl Shell {
                 let step = if matches!(command, Command::Next) { Step::Next } else { Step::Previous };
                 self.step_playlist(step, cx);
             }
-            Command::TogglePause if self.active.is_some() => {
+            Command::TogglePause if !self.screens.is_empty() => {
                 self.paused = !self.paused;
                 self.sync_renderers();
             }
