@@ -44,6 +44,10 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ./Cargo.lock;
 
+  # nixpkgs' cargo hook otherwise tells -sys crates to use system libraries. aws-lc-sys then
+  # fails for lack of an AWS-LC. Build the bundled copy, as a plain `cargo build` does.
+  dontCargoUseSystemLibs = true;
+
   nativeBuildInputs = [
     pkg-config
     makeWrapper
