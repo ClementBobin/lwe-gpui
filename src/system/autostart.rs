@@ -52,7 +52,12 @@ pub fn sync(enabled: bool, hidden: bool) -> io::Result<()> {
         return Ok(());
     }
 
-    let exe = std::env::current_exe()?;
+    // A packaged build starts through a wrapper script that sets PATH; start that, not the
+    // binary behind it.
+    let exe = match std::env::var_os("LWE_GPUI_LAUNCHER") {
+        Some(launcher) => PathBuf::from(launcher),
+        None => std::env::current_exe()?,
+    };
     let exec_arg = if hidden { " --background" } else { "" };
 
     // Systemd ExecStart uses space-separated tokens; quote if the path contains spaces.

@@ -1,5 +1,5 @@
 /// Something the user asked for outside the window (the tray menu).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Command {
     ShowWindow,
     Quit,
@@ -7,4 +7,10 @@ pub enum Command {
     Stop,
     Next,
     Previous,
+    ToggleMute,
+    TogglePause,
+    /// A random wallpaper on the target monitor.
+    Random,
+    /// A wallpaper from the recent list, by key.
+    PlayRecent(String),
 }

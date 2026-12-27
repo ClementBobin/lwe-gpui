@@ -1,11 +1,12 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, deferred, div, prelude::*, px, rgb};
 
 use crate::{
     app::{Popup, SettingMenu, Shell},
     theme,
-    types::{Compat, GridSize, Scaling, Settings, ThemeMode, parse_size},
+    types::{Compat, GridSize, MAX_SCAN_WORKERS, Page, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
     ui::{
-        edit_text, ghost_button, heading, icon, popup_item, row, row_with, settings_card, switch, text_field,
+        edit_text, ghost_button, heading, icon, icon_button, popup_item, row, row_with, settings_card, switch, text_field,
     },
 };
 
@@ -104,6 +105,7 @@ impl Shell {
         let open = self.popup == Some(Popup::Setting(menu));
         let button = div()
             .id(id)
+            .keyboard()
             .flex()
             .items_center()
             .gap_2()
@@ -141,6 +143,8 @@ impl Shell {
             deferred(
                 div()
                     .id((id, 99usize))
+                    .track_focus(&self.popup_focus)
+                    .tab_group()
                     .absolute()
                     .top_9()
                     .right_0()
@@ -167,6 +171,7 @@ impl Shell {
             let on = self.settings.grid_size == size;
             div()
                 .id(("grid-size", i))
+                .keyboard()
                 .size(px(28.))
                 .flex()
                 .items_center()
@@ -197,6 +202,7 @@ impl Shell {
     fn expander(&self, id: &'static str, label: &'static str, open: bool, toggle: fn(&mut Shell), cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(id)
+            .keyboard()
             .flex()
             .items_center()
             .gap_1()
@@ -209,7 +215,7 @@ impl Shell {
             }))
     }
 
-    fn general_card(&self, cx: &mut Context<Self>) -> Div {
+    fn general_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
         let tray_works = s.tray_enabled && self.tray.is_some();
         // The tray is created when the app starts, so a change of the switch waits for a restart.
@@ -223,7 +229,27 @@ impl Shell {
                 div().text_xs().text_color(rgb(theme::muted())).child("Takes effect the next time the app starts")
             }));
 
+        let startup_select = self.setting_select(
+            "startup-select",
+            SettingMenu::Startup,
+            s.startup_mode.label().to_string(),
+            StartupMode::ALL.iter().map(|mode| mode.label().to_string()).collect(),
+            StartupMode::ALL.iter().position(|&mode| mode == s.startup_mode).unwrap_or(usize::MAX),
+            |s, i| s.startup_mode = StartupMode::ALL[i],
+            cx,
+        );
+        let startup_note = match s.startup_mode {
+            StartupMode::Nothing => "The desktop is left as it is.".to_string(),
+            StartupMode::Last => "Starts with what you applied last, on the same monitors.".to_string(),
+            StartupMode::Random => "Starts with a random installed wallpaper on every monitor.".to_string(),
+            StartupMode::Chosen => match self.startup_choice_name() {
+                Some(name) => format!("Starts with {name} on every monitor. Change it from Displays → Apply to displays."),
+                None => "Nothing chosen yet: open Displays, pick a wallpaper or playlist in \"Apply to displays\" and press \"Start with this at launch\".".to_string(),
+            },
+        };
         let mut rows = vec![
+            row("On startup, play", startup_select),
+            div().text_xs().text_color(rgb(theme::muted())).child(startup_note),
             self.toggle("Pause on fullscreen apps", s.pause_on_fullscreen, |s| &mut s.pause_on_fullscreen, cx),
             self.toggle_then(
                 "Launch on startup",
@@ -234,6 +260,15 @@ impl Shell {
             ),
             row_with(tray_label, self.switch_for("Enable system tray", s.tray_enabled, |s| &mut s.tray_enabled, false, None, cx)),
         ];
+        let hidden_wallpapers = ghost_button("show-hidden", "eye", "Show").on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.show_hidden(true);
+                this.page = Page::Installed;
+                this.popup = None;
+                cx.notify();
+            },
+        ));
+        rows.push(row("Hidden wallpapers", div().child(hidden_wallpapers)));
         if self.tray_expanded {
             rows.push(Self::disabled(
                 self.toggle_then(
@@ -246,6 +281,7 @@ impl Shell {
                 !s.tray_enabled,
             ));
         }
+        rows.push(self.assets_row(window, cx));
         rows.push(Self::disabled(
             self.toggle("Minimize on close", s.run_in_background, |s| &mut s.run_in_background, cx),
             !tray_works,
@@ -306,6 +342,7 @@ impl Shell {
             .child(
                 div()
                     .id("open-logs")
+                    .keyboard()
                     .p_1()
                     .rounded_md()
                     .cursor_pointer()
@@ -321,15 +358,22 @@ impl Shell {
     fn compatibility_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
         let action = if self.scan.is_some() {
-            ghost_button("stop-scan", "square", "Stop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            div().child(ghost_button("stop-scan", "square", "Stop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.stop_scan();
                 cx.notify();
-            }))
+            })))
         } else {
-            ghost_button("rescan", "scan", "Rescan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.start_scan(true);
-                cx.notify();
-            }))
+            div()
+                .flex()
+                .gap_2()
+                .child(ghost_button("scan-new", "scan", "Scan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.start_scan(false);
+                    cx.notify();
+                })))
+                .child(ghost_button("rescan-all", "refresh", "Rescan all").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.start_scan(true);
+                    cx.notify();
+                })))
         };
         let scan = div()
             .flex()
@@ -359,10 +403,47 @@ impl Shell {
             |this| this.window_expanded = !this.window_expanded,
             cx,
         );
-        let mut rows = vec![
-            scan,
-            row_with(window_label, self.switch_for("Run in window mode", s.window_mode, |s| &mut s.window_mode, false, None, cx)),
-        ];
+        let scan_label = div().flex().flex_col().child(self.expander(
+            "scan-expand",
+            "Scan options",
+            self.scan_expanded,
+            |this| this.scan_expanded = !this.scan_expanded,
+            cx,
+        ));
+        let mut rows = vec![scan, scan_label];
+        if self.scan_expanded {
+            let workers = s.scan_workers;
+            let step = |id: &'static str, icon_name: &'static str, delta: isize, cx: &mut Context<Self>| {
+                icon_button(id, icon_name).border_1().border_color(rgb(theme::line())).rounded_lg().on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.settings.scan_workers =
+                            this.settings.scan_workers.saturating_add_signed(delta).clamp(1, MAX_SCAN_WORKERS);
+                        this.save_settings();
+                        cx.notify();
+                    },
+                ))
+            };
+            rows.push(row_with(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child("Parallel tests")
+                    .child(div().text_xs().text_color(rgb(theme::muted())).child("Wallpapers tested at once (the next scan uses it). More is faster but heavier.")),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(step("workers-less", "minus", -1, cx))
+                    .child(div().w(px(24.)).flex().justify_center().child(workers.to_string()))
+                    .child(step("workers-more", "plus", 1, cx)),
+            ));
+            rows.push(self.toggle("Only test new or changed wallpapers", s.scan_only_new, |s| &mut s.scan_only_new, cx));
+            rows.push(div().text_xs().text_color(rgb(theme::muted())).child(
+                "Results are saved, so \"Scan\" skips what was tested after its last change. \"Rescan all\" overrides \
+                 that and tests everything again. Results you set by hand are never replaced.",
+            ));
+        }
+        rows.push(row_with(window_label, self.switch_for("Run in window mode", s.window_mode, |s| &mut s.window_mode, false, None, cx)));
         if self.window_expanded {
             let field = text_field("window-size", &self.window_size_focus, &self.window_size_draft, "1920x1080", 110., window)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -375,6 +456,7 @@ impl Shell {
                 }));
             let save = div()
                 .id("window-size-save")
+                .keyboard()
                 .size(px(32.))
                 .flex()
                 .items_center()
@@ -398,6 +480,83 @@ impl Shell {
             ));
         }
         settings_card("shield-check", "Compatibility", "Test wallpapers for Linux compatibility", rows)
+    }
+
+    /// "Assets folder": where Wallpaper Engine's `assets` are, when the renderer cannot find them.
+    fn assets_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let field = text_field("assets-dir", &self.assets_focus, &self.assets_draft, "Automatic", 220., window)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter" {
+                    this.commit_assets();
+                } else {
+                    edit_text(&mut this.assets_draft, event, 200);
+                }
+                cx.notify();
+            }));
+        let save = div()
+            .id("assets-dir-save")
+            .keyboard()
+            .size(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::raised())))
+            .child(icon("check", 15., theme::muted()))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.commit_assets();
+                cx.notify();
+            }));
+        let note = if self.settings.assets_dir.trim().is_empty() {
+            "Leave empty: the renderer finds the assets of the Steam install by itself. Only fill this in when it reports \
+             \"Cannot find a valid assets folder\". You can drop the folder here from your file manager."
+                .to_string()
+        } else {
+            format!("Passed to the renderer as --assets-dir {}", self.settings.assets_arg().unwrap_or_default())
+        };
+        // A folder dragged from the file manager (Dolphin...) fills the setting in and saves it.
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .rounded_lg()
+            .border_1()
+            .border_color(gpui::hsla(0., 0., 0., 0.))
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.border_color(rgb(theme::accent())).bg(rgb(theme::accent_soft())))
+            .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| {
+                match Settings::assets_from_drop(dropped.paths()) {
+                    Some(folder) => {
+                        this.assets_draft = folder.to_string_lossy().into_owned();
+                        this.commit_assets();
+                    }
+                    None => this.status = "Drop a folder here".into(),
+                }
+                cx.notify();
+            }))
+            .child(row_with(
+                div().child("Assets folder"),
+                div().flex().items_center().gap_2().child(field).child(save),
+            ))
+            .child(div().text_xs().text_color(rgb(theme::muted())).child(note))
+    }
+
+    /// Saves the typed assets folder when it is empty or an existing folder.
+    fn commit_assets(&mut self) {
+        let draft = self.assets_draft.trim().to_string();
+        let mut candidate = self.settings.clone();
+        candidate.assets_dir = draft.clone();
+        let exists = candidate.assets_arg().is_none_or(|dir| std::path::Path::new(&dir).is_dir());
+        if exists {
+            self.assets_draft = draft;
+            self.settings = candidate;
+            self.save_settings();
+            self.sync_renderers();
+        } else {
+            self.status = "That folder does not exist".into();
+        }
     }
 
     /// Saves the typed window size when it is empty or looks like 1920x1080.
@@ -487,6 +646,7 @@ impl Shell {
                 self.toggle("Show compatibility dot", s.show_compat_dot, |s| &mut s.show_compat_dot, cx),
                 self.toggle("Animate GIF previews", s.animate_previews, |s| &mut s.animate_previews, cx),
                 row("Grid size", self.grid_size_choice(cx)),
+                self.toggle("Notify playlist wallpaper titles", s.notify_playlist, |s| &mut s.notify_playlist, cx),
                 self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx),
                 self.toggle("Background gradient", s.background_gradient, |s| &mut s.background_gradient, cx),
             ],
@@ -519,14 +679,15 @@ impl Shell {
                 .flex()
                 .items_start()
                 .gap_4()
-                .child(column().child(self.general_card(cx)).child(self.compatibility_card(window, cx)).child(self.audio_card(cx)))
+                .child(column().child(self.general_card(window, cx)).child(self.compatibility_card(window, cx)).child(self.audio_card(cx)))
                 .child(column().child(self.display_card(cx)).child(self.appearance_card(cx)))
         } else {
             column()
-                .child(self.general_card(cx))
+                .child(self.general_card(window, cx))
                 .child(self.compatibility_card(window, cx))
                 .child(self.audio_card(cx))
                 .child(self.display_card(cx))
+                
                 .child(self.appearance_card(cx))
         };
 
@@ -534,6 +695,7 @@ impl Shell {
             .id("settings")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.settings_scroll)
             .flex()
             .flex_col()
             .gap_4()
@@ -541,8 +703,8 @@ impl Shell {
             .child(header)
             .child(columns)
             .child(div().text_color(rgb(theme::muted())).child(
-                "Saved in ~/.config/lwe-gpui/settings.json. Workshop options are edited there: \
-                 steam_api_key (to browse) and steam_user (for steamcmd downloads).",
+                "Saved in ~/.config/lwe-gpui/settings.json. steam_user (for \
+                 steamcmd downloads) is edited there.",
             ))
     }
 }

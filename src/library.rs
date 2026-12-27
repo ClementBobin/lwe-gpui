@@ -7,6 +7,8 @@ use crate::{
     types::{AgeRating, Wallpaper},
 };
 
+/// Wallpaper Engine's Steam app id.
+pub const APP_ID: u32 = 431960;
 /// Where Workshop items of Wallpaper Engine (app 431960) live, inside a Steam folder.
 pub const WORKSHOP: &str = "steamapps/workshop/content/431960";
 const STEAM_ROOTS: [&str; 3] = [
