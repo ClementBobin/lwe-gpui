@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{Div, ElementId, SharedString, Stateful, div, hsla, prelude::*, px, rgb};
 
 use crate::{theme, ui::icon};
@@ -5,6 +6,7 @@ use crate::{theme, ui::icon};
 fn base(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
+        .keyboard()
         .flex()
         .items_center()
         .justify_center()
@@ -36,7 +38,10 @@ pub fn primary_button(
         .px_4()
         .bg(rgb(theme::accent()))
         .text_color(rgb(theme::accent_fg()))
+        .border_2()
+        .border_color(rgb(theme::accent()))
         .hover(|style| style.bg(rgb(theme::accent_hover())))
+        .focus_visible(|style| style.border_color(rgb(theme::fg())).bg(rgb(theme::accent_hover())))
         .children(icon_name.map(|name| icon(name, 15., theme::accent_fg())))
         .child(label)
 }

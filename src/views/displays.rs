@@ -1,11 +1,12 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, hsla, prelude::*, px, rgb};
 
 use crate::{
-    app::Shell,
+    app::{Screens, Shell},
     system::displays,
     theme,
     types::{Page, Scaling},
-    ui::{artwork, button, danger_button, ghost_button, heading, icon},
+    ui::{artwork, button, danger_button, ghost_button, heading, icon, icon_button, pill},
 };
 
 const MAP_WIDTH: f32 = 640.;
@@ -45,6 +46,7 @@ impl Shell {
                 let name = display.name.clone();
                 div()
                     .id(("monitor", i))
+                    .keyboard()
                     .absolute()
                     .left(px((display.x - min_x) as f32 * scale + TILE_GAP / 2.))
                     .top(px((display.y - min_y) as f32 * scale + TILE_GAP / 2.))
@@ -162,6 +164,99 @@ impl Shell {
             .child(actions)
     }
 
+    /// "Apply to displays": picks where the Apply buttons go. Click the pick again to undo it.
+    fn apply_card(&self, cx: &mut Context<Self>) -> Div {
+        let chosen = self.chosen_screens();
+        let go = |id: (&'static str, usize), icon_name: &'static str, label: String, screens: Screens, cx: &mut Context<Self>| {
+            let on = chosen == screens;
+            let mode = if on { String::new() } else { self.mode_text(screens) };
+            pill(id, icon_name, label, false, on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.settings.apply_mode = mode.clone();
+                this.save_settings();
+                cx.notify();
+            }))
+        };
+        let mut buttons: Vec<Stateful<Div>> = self
+            .displays
+            .iter()
+            .enumerate()
+            .map(|(i, display)| go(("apply-one", i), "monitor", format!("Only {}", display.name), Screens::One(i), cx))
+            .collect();
+        if self.displays.len() >= 2 {
+            buttons.push(go(("apply-all", 0), "copy", "Clone to all displays".into(), Screens::All, cx));
+            buttons.push(go(("apply-stretch", 0), "layers", "Stretch across all".into(), Screens::Stretched, cx));
+            for (g, group) in self.settings.display_groups.iter().enumerate() {
+                buttons.push(go(("apply-group", g), "layers", format!("Stretch: {}", group.label()), Screens::Group(g), cx));
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded_xl()
+            .bg(rgb(theme::card()))
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .child(div().font_weight(FontWeight::BOLD).child("Apply to displays"))
+            .child(div().flex().flex_wrap().items_center().gap_2().children(buttons))
+    }
+
+    /// "Display groups": pick monitors, save them, then stretch one wallpaper across them from
+    /// "Apply to displays".
+    fn groups_card(&self, cx: &mut Context<Self>) -> Div {
+        let picks = self.displays.iter().enumerate().map(|(i, display)| {
+            let name = display.name.clone();
+            let on = self.group_draft.contains(&name);
+            pill(("group-pick", i), "monitor", name.clone(), false, on).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    if on {
+                        this.group_draft.retain(|picked| *picked != name);
+                    } else {
+                        this.group_draft.push(name.clone());
+                    }
+                    cx.notify();
+                },
+            ))
+        });
+        let can_save = self.group_draft.len() >= 2;
+        let save = button("save-group", "Save group", can_save).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.save_group();
+            cx.notify();
+        }));
+        let saved = self.settings.display_groups.iter().enumerate().map(|(g, group)| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(div().flex().items_center().gap_2().child(icon("monitor", 14., theme::muted())).child(group.label()))
+                .child(icon_button(("delete-group", g), "trash").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if g < this.settings.display_groups.len() {
+                        this.settings.display_groups.remove(g);
+                        this.save_settings();
+                    }
+                    cx.notify();
+                })))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded_xl()
+            .bg(rgb(theme::card()))
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .child(div().font_weight(FontWeight::BOLD).child("Display groups"))
+            .child(div().text_color(rgb(theme::muted())).child(
+                "Pick two or more monitors and save them as a group. Then use \"Apply to displays\" above to \
+                 spread one wallpaper across the group. Needs a Wayland session.",
+            ))
+            .child(div().flex().flex_wrap().items_center().gap_2().children(picks).child(save))
+            .children(saved)
+    }
+
     pub(crate) fn displays_page(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let rows: Vec<Div> = self
             .displays
@@ -221,6 +316,7 @@ impl Shell {
                     .child(
                         div()
                             .id(("display-info", i))
+                            .keyboard()
                             .size(px(28.))
                             .flex_none()
                             .flex()
@@ -307,6 +403,8 @@ impl Shell {
             )
             .children(notice)
             .child(layout)
+            .child(self.apply_card(cx))
+            .children((self.displays.len() >= 2).then(|| self.groups_card(cx)))
             .child(div().text_lg().font_weight(FontWeight::BOLD).child("Display Settings"))
             .children(rows)
     }

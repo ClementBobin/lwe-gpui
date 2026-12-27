@@ -9,6 +9,25 @@ dev                 # cargo run
 
 With direnv, `direnv allow` enters the shell automatically.
 
+## Try it with Nix
+
+```sh
+nix run github:ClementBobin/lwe-gpui
+```
+
+This builds the app and runs it without installing it (x86_64 Linux, flakes enabled). The first
+run compiles from source. `linux-wallpaperengine` is included; one already on your PATH is used
+instead. On another distro than NixOS, run it through nixGL if the GPU driver is not found.
+Leave "Launch on startup" off for a temporary run: Nix garbage collection removes the build it
+points to.
+
+## Releases
+
+A push to `main` runs the tests and then [semantic-release](https://semantic-release.org), which
+picks the next version from the commit messages: `fix:` gives a patch release, `feat:` a minor one,
+and a `BREAKING CHANGE:` footer a major one. It updates `Cargo.toml` and `CHANGELOG.md`, tags the
+commit and publishes a GitHub release with a Linux archive. Other commit messages release nothing.
+
 ## Layout
 
 ```
@@ -21,14 +40,28 @@ src/
   library.rs      reads the Steam Workshop folder (placeholders if none)
   backend.rs      starts/stops linux-wallpaperengine
   config.rs       JSON files in ~/.config/lwe-gpui (settings, playlists)
+  transitions/    playlist transitions: effects (fade, slide, wipe), still capture, overlay window, engine
   types/          data types: Wallpaper, Page, KindFilter, Settings, Display, Playlist
-  system/         monitors (Wayland xdg-output, X11 RandR, CLI fallback), wallpaper size/resolution, compatibility scan, the system tray, and the Steam Workshop (HTTP, steamcmd)
+  system/         monitors (Wayland xdg-output, X11 RandR, CLI fallback), wallpaper size/resolution, compatibility scan, the system tray, and the Steam Workshop (Steamworks SDK, steamcmd)
   ui/             reusable pieces: buttons, icons, artwork, search field, heading/fact
   views/          sidebar, installed (grid), details, displays, settings, playlists, playlist_editor, workshop, status_bar
 ```
 
 To add a screen: create `src/views/<name>.rs` with an `impl Shell` method,
 declare it in `views/mod.rs`, and call it from `app.rs`.
+
+## Keyboard
+
+| Key | Does |
+|---|---|
+| Tab / Shift+Tab | Next / previous control |
+| Enter or Space | Press the focused control |
+| Arrows, Home, End | Move in the wallpaper grids |
+| Left / Right | Move a focused slider |
+| PageUp / PageDown | Scroll the details panel, Workshop or Settings |
+| Ctrl+1 … Ctrl+5 | Installed, Workshop, Playlists, Displays, Settings |
+| Ctrl+F | Search the Installed page |
+| Esc | Close the menu, window, panel or selection |
 
 ## Running a wallpaper
 
@@ -51,16 +84,66 @@ they produce against `linux-wallpaperengine --help`.
 On a distro other than NixOS, the GPU driver may not be found from the Nix shell
 (Vulkan errors at start-up). Run through nixGL.
 
+## Playlist editor and transitions
+
+A playlist has a rotation interval (at least 5 s), an order, a transition and its time, and these
+options: let videos finish, change while paused, always start with the first wallpaper, and show
+that first one at startup only. **Overrides** replace the global scaling, volume, audio-reactive,
+mouse, parallax and particle settings while the playlist runs; a wallpaper's own override still wins.
+
+The renderer cannot blend wallpapers, so the app draws transitions (`src/transitions/`): it covers
+the monitor with a still of the old wallpaper, restarts the renderer underneath, then animates the
+still away. The still is the frame the renderer saves shortly after it starts (`--screenshot`), so a
+moving scene can jump slightly when a transition begins. A change takes about 2 s longer than the
+transition time, while the new renderer takes over.
+
+Transitions need a Wayland compositor with layer shell (not KDE Plasma or GNOME, not X11) and a
+`linux-wallpaperengine` with `--layer`. Elsewhere the wallpaper just switches. Stretched and window
+mode playlists do not animate.
+
+Available: none, none (less flicker), random, fade, fade to black, horizontal and vertical slide,
+horizontal and vertical fade. To add one, add a `Transition` variant and describe its frames.
+
+## Stretching across monitors
+
+Displays > Apply to displays > **Stretch across all** runs one `linux-wallpaperengine --screen-span A,B,...`
+process, so a single wallpaper covers several monitors. On the Displays page you can save a **display
+group** (two or more monitors); every group then has its own "Stretch: ..." button in Apply to displays.
+Applying something else to one monitor of a stretched wallpaper ends the stretch for it, and Stop on
+one of them stops all of them. The span uses the scaling of its first monitor. The renderer needs
+`xdg-output` for this, so it works on Wayland only. Playlists are not stretched.
+
 ## Workshop
 
-- **Browsing** uses Steam's Web API. Get a free key at <https://steamcommunity.com/dev/apikey>
-  and put it in `~/.config/lwe-gpui/settings.json` as `"steam_api_key"` (or export `STEAM_API_KEY`).
-  Preview images are cached in `~/.cache/lwe-gpui/previews`.
-- **Getting a wallpaper**: "Open in Steam" opens its page in the Steam client. Subscribe there,
-  and when Steam has downloaded it press Refresh in Installed.
+- **Browsing** uses the Steamworks SDK: Steam must be running, with an account that owns Wallpaper
+  Engine. No API key is needed. Steam shows Wallpaper Engine as running while you browse, until the
+  helper closes (45 seconds after the last request), or as soon as all downloads and unsubscribes are done. Pages hold 50 items.
+  Preview images and avatars are cached in `~/.cache/lwe-gpui`.
+- **Details** show the star rating, the download size and the creator (click to open the profile in Steam).
+- **Installed details** are offline. **Load Steam info** adds the rating, creator, subscribers and
+  description from Steam.
+- **Subscribe / Unsubscribe** use the Steamworks SDK. Steam must be running, with an account that owns
+  Wallpaper Engine. **Subscribe** (Workshop details) downloads the wallpaper and adds it to Installed.
+  **Unsubscribe** (details panel) asks for a second click.
+- **Mass unsubscribe**: on Installed press **Select**, tick wallpapers (or **Select all shown**), then
+  press **Unsubscribe N** twice.
+- The SDK runs in a short-lived helper (`lwe-gpui --steam-helper`), so Steam shows Wallpaper Engine as
+  running only while a request or download is in progress.
+- `cargo run` finds `libsteam_api.so` by itself. If you copy or install the binary, put that file next to
+  it (it is in `target/<profile>/build/steamworks-sys-*/out/`).
+- Flatpak Steam is not expected to work with the SDK.
 - **Optional**: set `"steam_user"` in `settings.json` to get a "Download with steamcmd" button. The account
   must own Wallpaper Engine and have logged in with `steamcmd +login <user>` once (no password prompt here).
   Files go to `~/.local/share/lwe-gpui/workshop`, which Installed also reads.
+
+## Wallpaper properties
+
+The details panel has a **Properties** block with what the wallpaper's author made adjustable: switches,
+sliders and drop-down lists. They are read from `general.properties` in the wallpaper's `project.json`,
+and a changed one is saved with the other per-wallpaper overrides in `overrides.json` and passed to
+the renderer as `--set-property name=value` (`1`/`0` for switches). A value equal to the author's
+default is not stored. Colors (presets, RGB sliders or hex), text, file and folder
+properties can be edited too, and properties hidden by the author's conditions are not shown.
 
 ## Audio
 
@@ -95,9 +178,18 @@ Right-click the tray icon:
 
 - **Open Wallpaper Engine** (left click does the same)
 - **Playlists**: hover to open a second menu and pick the playlist to start
-- **Previous / Next wallpaper** (while a playlist rotates), **Stop**
+- **Recent wallpapers**: the last eight applied, **Random wallpaper** (both use the selected monitor)
+- **Previous / Next wallpaper** (while a playlist rotates), **Pause** (freezes the renderers until you resume or apply something), **Stop**, **Mute**
 - **Quit**: exits the app and stops the wallpaper
 
 Turn this off with "Keep running in the tray" in Settings. `lwe-gpui --background` starts
 in the tray without a window. The tray needs a StatusNotifier host: KDE, XFCE and most
 panels have one; GNOME needs the AppIndicator extension. Without one, closing the window quits.
+
+### Wallpapers you play are checked too
+
+While a wallpaper plays, the app reads what the renderer prints. Errors set or worsen its compatibility result at once. A wallpaper that has run for 30 seconds without printing any error, and has no result yet, is marked **Perfect** (not while paused). A result you set by hand is never changed, and results only get worse this way: use **Rescan all** to test again.
+
+## Apply and the Displays page
+
+The **Apply** button of a wallpaper or playlist only applies to the current monitor (the one picked on the Displays page). The other ways are in **Displays → Apply to displays**: only one chosen monitor, clone to all displays, stretch across all, stretch across a saved group, and "Start with this at launch". It applies the wallpaper selected on the Installed page, or a playlist you pick there.

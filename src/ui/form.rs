@@ -1,4 +1,5 @@
-use gpui::{Div, ElementId, FontWeight, IntoElement, Stateful, div, prelude::*, px, rgb};
+use crate::ui::keyboard::Keyboard as _;
+use gpui::{hsla, Div, ElementId, FontWeight, IntoElement, Stateful, div, prelude::*, px, rgb};
 
 use crate::{theme, ui::icon};
 
@@ -65,11 +66,13 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .bg(rgb(if on { theme::accent_fg() } else { theme::muted() }));
     let mut track = div()
         .id(id)
+        .keyboard_outline()
+        .border_2()
+        .border_color(hsla(0., 0., 0., 0.))
         .w(px(36.))
         .h(px(20.))
         .flex()
         .items_center()
-        .px(px(2.))
         .rounded_full()
         .cursor_pointer()
         .bg(rgb(if on { theme::accent() } else { theme::raised() }));

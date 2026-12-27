@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, ClipboardItem, Context, Div, FontWeight, Stateful, div, hsla, prelude::*, px, rgb};
 
 use crate::{
@@ -10,8 +11,9 @@ impl Shell {
     /// The "Debug Logs" window: the renderer's command line and its live output.
     pub(crate) fn logs_modal(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let target = self.target_name();
-        let lines = self.backend.log_lines_for(&target);
-        let command = self.backend.command_for(&target);
+        let renderer = self.renderer_key(&target);
+        let lines = self.backend.log_lines_for(&renderer);
+        let command = self.backend.command_for(&renderer);
         let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
         let copy_command = command.clone();
 
@@ -61,6 +63,8 @@ impl Shell {
 
         let panel = div()
             .id("logs-panel")
+            .track_focus(&self.popup_focus)
+            .tab_group()
             .w(px(860.))
             .max_w_full()
             .flex()
@@ -105,6 +109,7 @@ impl Shell {
                 div().flex().justify_end().child(
                     div()
                         .id("copy-logs")
+                        .keyboard()
                         .flex()
                         .items_center()
                         .gap_2()

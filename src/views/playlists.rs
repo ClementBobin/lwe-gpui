@@ -1,3 +1,4 @@
+use crate::ui::keyboard::Keyboard as _;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, ScrollHandle, Stateful, Window, deferred, div, point, prelude::*,
     px, rgb,
@@ -48,6 +49,7 @@ impl Shell {
         let left = towards < 0.;
         let button = div()
             .id((if left { "playlist-left" } else { "playlist-right" }, index))
+            .keyboard()
             .absolute()
             .top(px(12. + TILE / 2. - 14.))
             .size(px(28.))
@@ -116,6 +118,7 @@ impl Shell {
             .child(
                 div()
                     .id(("playlist-row", index))
+                    .keyboard()
                     .flex()
                     .gap(px(TILE_GAP))
                     .px(px(ROW_PAD))
@@ -140,6 +143,8 @@ impl Shell {
                 deferred(
                     div()
                         .id(("playlist-popup", index))
+                        .track_focus(&self.popup_focus)
+                        .tab_group()
                         .absolute()
                         .top_10()
                         .right_0()
