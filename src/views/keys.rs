@@ -10,6 +10,10 @@ const SCROLL_STEP: f32 = 320.;
 impl Shell {
     /// Shows a page, from the sidebar or the keyboard.
     pub(crate) fn go_to(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page != self.page {
+            self.page_from = self.page;
+            self.entered = std::time::Instant::now();
+        }
         self.page = page;
         self.popup = None;
         self.show_logs = false;
@@ -61,7 +65,6 @@ impl Shell {
     /// Escape closes one thing at a time, the one on top first.
     fn close_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.uninstall_armed = None;
-        self.unsubscribe_armed = None;
         if self.popup.is_some() {
             self.popup = None;
         } else if self.show_logs {

@@ -19,9 +19,9 @@ pub fn divider() -> Div {
     div().h(px(1.)).w_full().flex_none().bg(rgb(theme::line()))
 }
 
-/// The square preview at the top.
-pub fn cover(content: impl IntoElement) -> Div {
-    div().relative().h(px(theme::DETAILS_WIDTH - 32.)).flex_none().rounded_xl().overflow_hidden().child(content)
+/// The preview at the top, `height` px tall.
+pub fn cover(height: f32, content: impl IntoElement) -> Div {
+    div().relative().h(px(height)).flex_none().rounded_xl().overflow_hidden().child(content)
 }
 
 /// Title, then the rating and the author when they are known.
@@ -52,9 +52,11 @@ pub fn description(text: &str) -> Option<Div> {
     (!short.is_empty()).then(|| div().text_xs().text_color(rgb(theme::muted())).child(short))
 }
 
-/// The side panel: a scrolling column, and a close button that stays put.
+/// The side panel: an optional fixed `header`, a scrolling column, and a close button that
+/// stays put.
 pub fn panel(
     id: &'static str,
+    header: Vec<AnyElement>,
     content: Vec<AnyElement>,
     close: impl IntoElement,
     focus: &FocusHandle,
@@ -72,6 +74,7 @@ pub fn panel(
         .bg(rgb(theme::card()))
         .border_l_1()
         .border_color(rgb(theme::line()))
+        .when(!header.is_empty(), |panel| panel.child(div().flex_none().flex().flex_col().gap_3().p_4().pb_2().children(header)))
         .child(
             div()
                 .id((id, 1usize))

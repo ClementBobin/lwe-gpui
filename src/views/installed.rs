@@ -1,6 +1,6 @@
 use crate::ui::keyboard::grid_move;
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, KeyDownEvent, Stateful, Window, div, hsla, linear_color_stop,
+    AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, Window, div, hsla, linear_color_stop,
     linear_gradient, prelude::*, px, rgb, uniform_list, ScrollStrategy,
 };
 
@@ -8,30 +8,37 @@ use std::collections::HashMap;
 
 use crate::{
     app::Shell,
-    system::steam,
     theme,
     types::{
         AgeRating, Compat, FilterGroup, Filters, KINDS, LibrarySort, Wallpaper, is_category_tag, kind_label, normalize,
     },
-    ui::{artwork, edit_text, ghost_button, heading, icon, pill, search_field},
+    ui::{artwork, edit_text, icon, icon_button, motion, pill, search_field, tooltip},
     views::filters::{FilterOption, FilterSection},
 };
 
+/// Side padding of the Installed page: tighter than other pages, to give the grid the room.
+const PAD: f32 = 20.;
+
 impl Shell {
     /// One square wallpaper tile in the grid, `side` px wide.
-    fn card(&self, index: usize, side: f32, cursor: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn card(&self, index: usize, side: f32, cursor: bool, cx: &mut Context<Self>) -> AnyElement {
         let wallpaper = &self.library[index];
         let selected = self.selected == Some(index);
         let hidden = self.hidden.contains(&wallpaper.key());
         let ticked = self.checked.contains(&wallpaper.key());
         let multi = self.multi_select;
-        let playing = self.screens.iter().any(|&(_, wallpaper)| wallpaper == index);
+        let on: Vec<&str> =
+            self.screens.iter().filter(|&&(_, w)| w == index).map(|(screen, _)| screen.as_str()).collect();
+        let playing = (!on.is_empty()).then(|| format!("On {}", on.join(", ")));
+        // Cards animate in for a moment after the page opens, not each time they scroll into view.
+        let arriving = motion::full() && self.entered.elapsed() < std::time::Duration::from_millis(600);
+        let opacity = if hidden { 0.55 } else { 1. };
         let compat = self
             .compat
             .get(&wallpaper.key())
             .map(|record| record.status)
             .filter(|&status| status != Compat::Unknown && self.settings.show_compat_dot);
-        div()
+        let card = div()
             .id(("card", index))
             .size(px(side))
             .flex_none()
@@ -46,8 +53,9 @@ impl Shell {
             } else {
                 hsla(0., 0., 0., 0.)
             })
-            .opacity(if hidden { 0.55 } else { 1. })
+            .opacity(opacity)
             .cursor_pointer()
+            .when(motion::full(), |card| card.hover(|style| style.top(px(-3.))))
             .child(artwork(wallpaper, index, self.settings.animate_previews))
             .child(
                 div()
@@ -87,18 +95,19 @@ impl Shell {
                     .child(icon(if ticked { "square-check" } else { "square" }, 18., if ticked { theme::accent() } else { 0xffffff }))
             }))
             // Top left: this wallpaper is playing on a monitor.
-            .children((playing && !multi && !hidden).then(|| {
+            .children(playing.filter(|_| !multi && !hidden).map(|text| {
                 div()
                     .absolute()
                     .top_2()
                     .left_2()
-                    .size(px(20.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .max_w(px(side - 36.))
+                    .px_2()
                     .rounded_full()
-                    .bg(rgb(theme::accent()))
-                    .child(icon("play", 10., theme::accent_fg()))
+                    .bg(rgb(0x06121c))
+                    .text_xs()
+                    .text_color(rgb(0xe8eef4))
+                    .truncate()
+                    .child(text)
             }))
             // Top right: how well it runs (only once it is known).
             .children(compat.map(|status| {
@@ -115,7 +124,12 @@ impl Shell {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.open_card(index);
                 cx.notify();
-            }))
+            }));
+        if arriving {
+            motion::stagger(card, ("card-in", index), index, opacity)
+        } else {
+            card.into_any_element()
+        }
     }
 
     /// A click or Enter on a tile: ticks it in Select mode, else shows its details.
@@ -322,37 +336,29 @@ impl Shell {
                 cx.notify();
             })))
             .child(action)
-            .child(self.unsubscribe_selection(cx))
+            .child(self.uninstall_button("selection-uninstall", self.installed_ticked(), cx))
     }
 
-    /// Mass unsubscribe of the ticked wallpapers, on the second press.
-    fn unsubscribe_selection(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let ids: Vec<String> = self.checked.iter().filter(|key| steam::is_item_id(key)).cloned().collect();
-        let count = ids.len();
-        let armed = self.unsubscribe_armed.as_ref() == Some(&ids);
-        let label = if armed {
-            format!("Click again to unsubscribe {count}")
-        } else {
-            format!("Unsubscribe {count}")
-        };
-        pill("selection-unsubscribe", "trash", label, false, armed).on_click(cx.listener(
-            move |this, _: &ClickEvent, _, cx| {
-                if count > 0 {
-                    this.press_unsubscribe(ids.clone(), cx);
-                }
-            },
-        ))
+    /// The ticked wallpapers that have files to remove.
+    fn installed_ticked(&self) -> Vec<String> {
+        self.library
+            .iter()
+            .filter(|w| w.dir.is_some())
+            .map(Wallpaper::key)
+            .filter(|key| self.checked.contains(key))
+            .collect()
     }
 
     pub(crate) fn installed(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let shown = self.shown_wallpapers();
         let shown_keys: Vec<String> = shown.iter().map(|&i| self.library[i].key()).collect();
 
-        let details = if self.selected.is_some() { theme::DETAILS_WIDTH } else { 0. };
+        // The drawer of the rail layout floats over the grid and takes no room.
+        let details = if self.settings.layout.docks_details() { theme::DETAILS_WIDTH } else { 0. };
         let width = f32::from(window.viewport_size().width)
-            - theme::SIDEBAR_WIDTH
+            - theme::nav_width()
             - details
-            - 2. * theme::PAGE_PAD;
+            - 2. * PAD;
         let columns = (((width + theme::GAP) / (self.settings.grid_size.min_cell() + theme::GAP)) as usize).max(1);
         // Cards share the row evenly, so there is no ragged gap on the right.
         let side = ((width - (columns - 1) as f32 * theme::GAP) / columns as f32).max(80.);
@@ -362,12 +368,18 @@ impl Shell {
             "Hidden wallpapers. They stay installed and are skipped by Random."
         } else if self.real { "Wallpapers downloaded to your system" } else { "Placeholder wallpapers (no Steam library found)" };
 
+        // An open drawer covers the right edge, so the toolbar keeps clear of it.
+        let covered = if !self.settings.layout.docks_details() && self.selected.is_some() {
+            theme::DETAILS_WIDTH - PAD
+        } else {
+            0.
+        };
         let search = search_field(
             "installed-search",
             &self.search_focus,
             &self.library_query,
-            "Search wallpapers...",
-            360.,
+            "Search (Ctrl+F)",
+            (width - covered - 432.).clamp(170., 420.),
             window,
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -394,52 +406,74 @@ impl Shell {
 
         let (count, keys_shown) = (shown.len(), shown.clone());
 
+        let tool = |id: &'static str, icon_name: &'static str, tip: &'static str, on: bool| {
+            icon_button(id, icon_name)
+                .border_1()
+                .border_color(rgb(if on { theme::accent() } else { theme::line() }))
+                .bg(rgb(if on { theme::accent_soft() } else { theme::card() }))
+                .tooltip(tooltip(tip))
+        };
+        let direction = tool(
+            "sort-direction",
+            if self.sort_desc { "arrow-down" } else { "arrow-up" },
+            "Reverse sort direction",
+            false,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.sort_desc = !this.sort_desc;
+            cx.notify();
+        }));
+        let hidden = tool(
+            "view-hidden",
+            "eye-off",
+            if self.view_hidden { "Back to library" } else { "Show hidden wallpapers" },
+            self.view_hidden,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.show_hidden(!this.view_hidden);
+            cx.notify();
+        }));
+        let select = tool("select-mode", "square-check", "Select several", self.multi_select).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.multi_select = !this.multi_select;
+                this.checked.clear();
+                this.selected = None;
+                cx.notify();
+            },
+        ));
+        let refresh = tool("refresh-library", "refresh", "Refresh library", false).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.unsubscribed.clear();
+                this.refresh_library();
+                cx.notify();
+            },
+        ));
+        let toolbar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .pr(px(covered))
+            .child(search)
+            .child(filter)
+            .child(sort)
+            .child(direction)
+            .child(hidden)
+            .child(select)
+            .child(refresh);
+        // Only said when the grid shows something other than the installed wallpapers.
+        let note = (self.view_hidden || !self.real)
+            .then(|| div().text_xs().text_color(rgb(theme::muted())).child(source));
+
         div()
             .size_full()
             .flex()
             .flex_col()
-            .px(px(theme::PAGE_PAD))
-            .pt(px(theme::PAGE_PAD))
-            .gap_4()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_start()
-                    .child(heading("Installed", source))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            // The way in is in Settings; only the way out shows here.
-                            .children(self.view_hidden.then(|| {
-                                pill("view-hidden", "eye", "Back to library", false, true).on_click(cx.listener(
-                                    |this, _: &ClickEvent, _, cx| {
-                                        this.show_hidden(false);
-                                        cx.notify();
-                                    },
-                                ))
-                            }))
-                            .child(
-                                pill("select-mode", "square-check", "Select", false, self.multi_select).on_click(cx.listener(
-                                    |this, _: &ClickEvent, _, cx| {
-                                        this.multi_select = !this.multi_select;
-                                        this.checked.clear();
-                                        this.selected = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(ghost_button("refresh-library", "refresh", "Refresh").on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| {
-                                    this.unsubscribed.clear();
-                                    this.refresh_library();
-                                    cx.notify();
-                                },
-                            ))),
-                    ),
-            )
-            .child(div().flex().justify_center().items_center().gap_2().child(search).child(filter).child(sort))
+            .px(px(PAD))
+            .pt_4()
+            .gap_3()
+            .child(toolbar)
+            .children(note)
             .children(self.multi_select.then(|| self.selection_bar(&shown_keys, cx)))
             .children(self.steam_line().map(|line| line.flex().justify_center()))
             .child(
@@ -470,6 +504,8 @@ impl Shell {
                                             .collect();
                                         div()
                                             .h(px(row_height))
+                                            // Room for the card that lifts under the pointer.
+                                            .pt(px(4.))
                                             .flex()
                                             .gap(px(theme::GAP))
                                             .children(cards)

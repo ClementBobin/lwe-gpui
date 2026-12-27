@@ -1,4 +1,4 @@
-/// A screen of the app, selected from the sidebar.
+/// A screen of the app, selected from the navigation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Installed,
@@ -12,7 +12,6 @@ impl Page {
     pub const ALL: [Page; 5] =
         [Page::Installed, Page::Workshop, Page::Playlists, Page::Displays, Page::Settings];
 
-    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Page::Installed => "Installed",
@@ -23,7 +22,7 @@ impl Page {
         }
     }
 
-    /// Name of the sidebar icon (see `assets.rs`).
+    /// Name of the navigation icon (see `assets.rs`).
     pub fn icon(self) -> &'static str {
         match self {
             Page::Installed => "download",

@@ -168,7 +168,7 @@ impl Shell {
         let count = shown.len();
 
         // 2 px spare, so rounding never clips the last card.
-        let width = f32::from(window.viewport_size().width) - theme::SIDEBAR_WIDTH - 2. * theme::PAGE_PAD - 2.;
+        let width = f32::from(window.viewport_size().width) - theme::nav_width() - 2. * theme::PAGE_PAD - 2.;
         let columns = (((width + theme::GAP) / (MIN_CELL + theme::GAP)) as usize).max(1);
         let side = ((width - (columns - 1) as f32 * theme::GAP) / columns as f32).max(80.);
         let rows = count.div_ceil(columns);

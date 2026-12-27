@@ -1,5 +1,6 @@
 //! Plain data types shared across the app. Add new structs and enums here.
 
+mod appearance;
 mod audio;
 mod command;
 mod compat;
@@ -18,6 +19,7 @@ pub mod startup;
 mod wallpaper;
 mod workshop;
 
+pub use appearance::{LayoutMode, MotionLevel, MotionMode};
 pub(crate) use audio::plan as audio_plan;
 pub use command::Command;
 pub use compat::{Compat, CompatRecord, MAX_SCAN_WORKERS, classify as classify_compat, clean_run_passed, needs_test};

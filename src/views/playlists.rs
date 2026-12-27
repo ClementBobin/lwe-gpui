@@ -94,7 +94,7 @@ impl Shell {
         // How far the row can scroll. The row is as wide as the card, which is the page minus
         // the sidebar, the page padding and the card border.
         let scroll = self.playlist_scroll(index);
-        let visible = f32::from(window.viewport_size().width) - theme::SIDEBAR_WIDTH - 2. * theme::PAGE_PAD - 2.;
+        let visible = f32::from(window.viewport_size().width) - theme::nav_width() - 2. * theme::PAGE_PAD - 2.;
         let count = items.len() as f32;
         let content = 2. * ROW_PAD + count * TILE + (count - 1.).max(0.) * TILE_GAP;
         let max = (content - visible).max(0.);

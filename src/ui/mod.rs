@@ -4,6 +4,7 @@ mod artwork;
 mod button;
 mod icon;
 pub mod keyboard;
+pub mod motion;
 mod popup;
 mod slider;
 mod form;

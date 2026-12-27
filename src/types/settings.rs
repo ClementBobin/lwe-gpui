@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::{DisplayGroup, startup::StartupMode};
+use crate::types::{DisplayGroup, LayoutMode, MotionMode, startup::StartupMode};
 use crate::{config, types::WallpaperOverride};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +133,8 @@ pub struct Settings {
     /// Where Apply goes, picked on the Displays page. Empty: the selected monitor.
     pub apply_mode: String,
     pub theme: ThemeMode,
+    pub layout: LayoutMode,
+    pub motion: MotionMode,
     pub grid_size: GridSize,
     /// Scaling chosen for one monitor (by name); monitors not listed use `scaling`.
     pub monitor_scaling: HashMap<String, Scaling>,
@@ -181,6 +183,8 @@ impl Default for Settings {
             startup_choice: String::new(),
             apply_mode: String::new(),
             theme: ThemeMode::System,
+            layout: LayoutMode::default(),
+            motion: MotionMode::default(),
             grid_size: GridSize::Medium,
             monitor_scaling: HashMap::new(),
             display_groups: Vec::new(),

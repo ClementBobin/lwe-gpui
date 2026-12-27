@@ -13,6 +13,6 @@ mod playlist_editor;
 mod playlist_options;
 mod playlists;
 mod settings;
-mod sidebar;
+mod navigation;
 mod status_bar;
 mod workshop;

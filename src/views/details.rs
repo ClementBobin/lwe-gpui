@@ -1,20 +1,19 @@
 use crate::ui::keyboard::Keyboard as _;
 use gpui::{
-    ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, PathPromptOptions, Stateful, Window, div, prelude::*,
-    px, rgb,
+    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, PathPromptOptions, Stateful, Window, div, prelude::*,
+    point, px, rgb,
 };
 
 use crate::{
     views::card,
-    config,
     system::{steam, workshop},
-    app::{ApplyTarget, DetailsMenu, Shell},
+    app::{ApplyTarget, DetailsMenu, DetailsTab, Shell},
     theme,
     types::{
         Compat, Scaling, WallpaperOverride,
         properties::{Kind, Property, bool_text, color_hex, color_text, number_text, parse_color},
     },
-    ui::{artwork, button, close_button, icon, icon_button, row, row_with, edit_text, stepper, switch, tag_chips, text_field, tooltip},
+    ui::{artwork, button, close_button, ghost_button, icon, motion, row, row_with, edit_text, stepper, switch, tag_chips, text_field, tooltip},
 };
 
 /// A bordered selector button that opens an inline list.
@@ -68,7 +67,10 @@ impl Shell {
         let meta = self.meta.get(&key);
         let playing_anywhere = self.screens.iter().any(|&(_, w)| w == index);
 
-        let cover = card::cover(artwork(wallpaper, index, self.settings.animate_previews));
+        let cover = motion::fade(
+            card::cover(180., artwork(wallpaper, index, self.settings.animate_previews)),
+            ("cover", index),
+        );
 
         // Outside the scrolling part, so it stays put whatever the scroll position.
         let close = close_button("close").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -76,7 +78,6 @@ impl Shell {
             this.menu = None;
             this.popup = None;
             this.uninstall_armed = None;
-            this.unsubscribe_armed = None;
             cx.notify();
         }));
 
@@ -102,10 +103,7 @@ impl Shell {
 
         let open_in_steam = steam::is_item_id(&key).then(|| {
             let id = key.clone();
-            icon_button("open-in-steam", "external-link")
-                .border_1()
-                .border_color(rgb(theme::line()))
-                .tooltip(tooltip("Open in Steam"))
+            ghost_button("open-in-steam", "external-link", "Open in Steam")
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.steam_note = match workshop::open_in_steam(&id) {
                         Ok(()) => "Opened in Steam.".to_string(),
@@ -115,56 +113,12 @@ impl Shell {
                 }))
         });
 
-        // Uninstall: the first press arms it (the icon turns red), the second one deletes the folder.
-        // Placeholder wallpapers have no folder, so they get no button.
-        let armed = self.uninstall_armed.as_deref() == Some(key.as_str());
-        let uninstall = wallpaper.dir.is_some().then(|| {
-            div()
-                .id("uninstall")
-                .keyboard()
-                .size(px(32.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(if armed { theme::red_border() } else { theme::line() }))
-                .bg(rgb(if armed { theme::red_bg() } else { theme::card() }))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::raised())))
-                .child(icon("trash", 14., if armed { theme::red() } else { theme::muted() }))
-                .tooltip(tooltip(if armed { "Click again to delete the files" } else { "Uninstall" }))
-                .on_click(cx.listener({
-                    let key = key.clone();
-                    move |this, _: &ClickEvent, _, cx| {
-                        if this.uninstall_armed.as_deref() == Some(key.as_str()) {
-                            this.uninstall(index, cx);
-                        } else {
-                            this.uninstall_armed = Some(key.clone());
-                            cx.notify();
-                        }
-                    }
-                }))
-        });
+        // Placeholder wallpapers have no folder, so they get no Uninstall button.
+        let uninstall = wallpaper.dir.is_some().then(|| self.uninstall_button("uninstall", vec![key.clone()], cx));
 
         // Hide (or show again): the wallpaper leaves the grid and the random picks, nothing is deleted.
         let is_hidden = self.hidden.contains(&key);
-        let hide = div()
-            .id("hide")
-            .keyboard()
-            .size(px(32.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(theme::line()))
-            .bg(rgb(theme::card()))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::raised())))
-            .child(icon(if is_hidden { "eye" } else { "eye-off" }, 14., theme::muted()))
+        let hide = ghost_button("hide", if is_hidden { "eye" } else { "eye-off" }, if is_hidden { "Show again" } else { "Hide" })
             .tooltip(tooltip(if is_hidden { "Show again" } else { "Hide from the library" }))
             .on_click(cx.listener({
                 let key = key.clone();
@@ -174,7 +128,7 @@ impl Shell {
                 }
             }));
 
-        // Apply with its monitor chevron, Stop, Hide, Open in Steam and Uninstall.
+        // Apply and Stop.
         let apply_row = div()
             .flex()
             .gap_1()
@@ -203,10 +157,8 @@ impl Shell {
                         }
                         cx.notify();
                     })),
-            )
-            .child(hide)
-            .children(open_in_steam)
-            .children(uninstall);
+            );
+        let actions = div().flex().flex_wrap().gap_2().child(hide).children(open_in_steam).children(uninstall);
 
         // Type / Resolution / Size.
         let mut kind = wallpaper.kind.clone();
@@ -227,32 +179,101 @@ impl Shell {
         let tags_block =
             tag_chips(wallpaper.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).collect());
 
-        let compat_block = self.compat_block(&key, cx);
-        let settings_block = self.wallpaper_settings(index, &key, &overrides, cx);
-        let properties_block = self.properties_block(&key, &overrides, window, cx);
-
-        // Only Steam's own copies are subscriptions (not local folders or steamcmd downloads).
-        let subscribed = steam::is_item_id(&key)
-            && wallpaper.dir.as_ref().is_some_and(|dir| !dir.starts_with(config::data_dir()));
-        let unsubscribe = subscribed.then(|| self.unsubscribe_button(key.clone(), cx));
-
-        let mut content = vec![cover.into_any_element(), title.into_any_element(), apply_row.into_any_element()];
-        content.extend(load_info.map(IntoElement::into_any_element));
-        content.extend(unsubscribe.map(IntoElement::into_any_element));
-        content.extend(self.steam_line().map(IntoElement::into_any_element));
-        content.push(card::divider().into_any_element());
-        content.push(facts.into_any_element());
-        content.extend(tags_block.map(IntoElement::into_any_element));
-        content.extend(details.and_then(|item| card::description(&item.description)).map(IntoElement::into_any_element));
-        content.push(card::divider().into_any_element());
-        content.push(compat_block.into_any_element());
-        content.push(card::divider().into_any_element());
-        content.push(settings_block.into_any_element());
-        if let Some(block) = properties_block {
-            content.push(card::divider().into_any_element());
-            content.push(block.into_any_element());
+        let header = vec![
+            cover,
+            title.into_any_element(),
+            apply_row.into_any_element(),
+            self.details_tabs(cx).into_any_element(),
+        ];
+        let mut content: Vec<AnyElement> = Vec::new();
+        match self.details_tab {
+            DetailsTab::Info => {
+                content.extend(load_info.map(IntoElement::into_any_element));
+                content.extend(self.steam_line().map(IntoElement::into_any_element));
+                content.push(facts.into_any_element());
+                content.extend(tags_block.map(IntoElement::into_any_element));
+                content.extend(details.and_then(|item| card::description(&item.description)).map(IntoElement::into_any_element));
+                content.push(card::divider().into_any_element());
+                content.push(self.compat_block(&key, cx).into_any_element());
+                content.push(card::divider().into_any_element());
+                content.push(actions.into_any_element());
+            }
+            DetailsTab::Settings => content.push(self.wallpaper_settings(index, &key, &overrides, cx).into_any_element()),
+            DetailsTab::Properties => content.push(match self.properties_block(&key, &overrides, window, cx) {
+                Some(block) => block.into_any_element(),
+                None => div()
+                    .text_color(rgb(theme::muted()))
+                    .child("This wallpaper has nothing to adjust.")
+                    .into_any_element(),
+            }),
         }
-        card::panel("details-panel", content, close, &self.details_focus, &self.details_scroll)
+        card::panel("details-panel", header, content, close, &self.details_focus, &self.details_scroll)
+    }
+
+    /// Info, Settings and Properties, with a line that slides under the open one.
+    fn details_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let width = (theme::DETAILS_WIDTH - 33.) / 3.;
+        let at = |tab: DetailsTab| DetailsTab::ALL.iter().position(|&t| t == tab).unwrap_or(0) as f32 * width;
+        let line = div().absolute().bottom_0().w(px(width)).h(px(2.)).bg(rgb(theme::accent()));
+        div()
+            .relative()
+            .flex()
+            .border_b_1()
+            .border_color(rgb(theme::line()))
+            .children(DetailsTab::ALL.iter().enumerate().map(|(i, &tab)| {
+                let on = self.details_tab == tab;
+                let label = match tab {
+                    DetailsTab::Info => "Info",
+                    DetailsTab::Settings => "Settings",
+                    DetailsTab::Properties => "Properties",
+                };
+                div()
+                    .id(("details-tab", i))
+                    .keyboard()
+                    .w(px(width))
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_color(rgb(if on { theme::fg() } else { theme::muted() }))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if this.details_tab != tab {
+                            this.tab_from = this.details_tab;
+                            this.details_tab = tab;
+                            this.menu = None;
+                            this.details_scroll.set_offset(point(px(0.), px(0.)));
+                            cx.notify();
+                        }
+                    }))
+            }))
+            .child(motion::glide(
+                line,
+                ("tab-line", self.details_tab as usize),
+                at(self.tab_from),
+                at(self.details_tab),
+                |line, x| line.left(px(x)),
+            ))
+    }
+
+    /// The docked panel when no wallpaper is picked.
+    pub(crate) fn no_details(&self) -> Div {
+        div()
+            .w(px(theme::DETAILS_WIDTH))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .bg(rgb(theme::card()))
+            .border_l_1()
+            .border_color(rgb(theme::line()))
+            .text_color(rgb(theme::muted()))
+            .child(icon("images", 28., theme::muted()))
+            .child("Pick a wallpaper to see its details")
     }
 
     /// The Compatibility row: a status selector and, for automatic results, what was found.
@@ -320,7 +341,7 @@ impl Shell {
             .children(findings)
     }
 
-    /// The collapsible "Properties" block: what the wallpaper's author made adjustable. Each
+    /// The "Properties" tab: what the wallpaper's author made adjustable. Each
     /// change is stored in this wallpaper's overrides and passed with `--set-property`.
     fn properties_block(
         &self,
@@ -333,31 +354,6 @@ impl Shell {
         if found.items.is_empty() {
             return None;
         }
-        let header = div()
-            .id("properties-toggle")
-            .keyboard()
-            .flex()
-            .items_center()
-            .justify_between()
-            .cursor_pointer()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_color(rgb(theme::muted()))
-                    .child(icon("sliders-horizontal", 14., theme::muted()))
-                    .child("Properties"),
-            )
-            .child(icon(if self.properties_open { "chevron-up" } else { "chevron-down" }, 14., theme::muted()))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.properties_open = !this.properties_open;
-                cx.notify();
-            }));
-        if !self.properties_open {
-            return Some(div().child(header));
-        }
-
         let mut body = div().flex().flex_col().gap_3();
         for (i, property) in found.items.iter().enumerate() {
             if !found.visible(property, &current.properties) {
@@ -393,7 +389,7 @@ impl Shell {
                     cx.notify();
                 }))
         });
-        Some(div().flex().flex_col().gap_3().child(header).child(body).children(reset))
+        Some(div().flex().flex_col().gap_3().child(body).children(reset))
     }
 
     /// One property with the control that suits its kind.
@@ -666,7 +662,7 @@ impl Shell {
             }))
     }
 
-    /// The collapsible "Settings" block: this wallpaper's overrides of the global settings.
+    /// The "Settings" tab: this wallpaper's overrides of the global settings.
     fn wallpaper_settings(&self, index: usize, key: &str, current: &WallpaperOverride, cx: &mut Context<Self>) -> Div {
         let global = &self.settings;
         let scaling = current.scaling.unwrap_or(global.scaling);
@@ -675,31 +671,6 @@ impl Shell {
         let reactive = current.reactive.unwrap_or(global.audio_reactive);
         let no_mouse = current.disable_mouse.unwrap_or(global.disable_mouse);
         let no_parallax = current.disable_parallax.unwrap_or(global.disable_parallax);
-
-        let header = div()
-            .id("settings-toggle")
-            .keyboard()
-            .flex()
-            .items_center()
-            .justify_between()
-            .cursor_pointer()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_color(rgb(theme::muted()))
-                    .child(icon("settings", 14., theme::muted()))
-                    .child("Settings"),
-            )
-            .child(icon(if self.settings_open { "chevron-up" } else { "chevron-down" }, 14., theme::muted()))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.settings_open = !this.settings_open;
-                cx.notify();
-            }));
-        if !self.settings_open {
-            return div().child(header);
-        }
 
         // A switch that stores an override for this wallpaper.
         let toggle = |id: &'static str, label: &'static str, on: bool, change: fn(&mut WallpaperOverride, bool), cx: &mut Context<Self>| {
@@ -800,7 +771,6 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_3()
-            .child(header)
             .child(
                 div()
                     .text_xs()

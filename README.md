@@ -193,3 +193,13 @@ While a wallpaper plays, the app reads what the renderer prints. Errors set or w
 ## Apply and the Displays page
 
 The **Apply** button of a wallpaper or playlist only applies to the current monitor (the one picked on the Displays page). The other ways are in **Displays → Apply to displays**: only one chosen monitor, clone to all displays, stretch across all, stretch across a saved group, and "Start with this at launch". It applies the wallpaper selected on the Installed page, or a playlist you pick there.
+
+## Layouts and animations
+
+Settings, Appearance:
+
+- **Layout**: Sidebar, Icon rail (details slide in as a drawer) or Top tabs (floating playback dock).
+- **Animations**: System, Full, Reduced (short fades only) or Off. System follows the GNOME/GTK
+  `enable-animations` setting and KDE's animation speed, read when the app starts.
+
+**Uninstall** unsubscribes a subscribed Workshop item (Steam must be running) and deletes its files.

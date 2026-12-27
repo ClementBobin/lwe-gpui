@@ -4,9 +4,9 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, deferred, d
 use crate::{
     app::{Popup, SettingMenu, Shell},
     theme,
-    types::{Compat, GridSize, MAX_SCAN_WORKERS, Page, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
+    types::{Compat, GridSize, LayoutMode, MAX_SCAN_WORKERS, MotionMode, Page, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
     ui::{
-        edit_text, ghost_button, heading, icon, icon_button, popup_item, row, row_with, settings_card, switch, text_field,
+        button, edit_text, ghost_button, heading, icon, icon_button, popup_item, row, row_with, settings_card, switch, text_field,
     },
 };
 
@@ -187,6 +187,33 @@ impl Shell {
                     cx.notify();
                 }))
         }))
+    }
+
+    /// A row of exclusive choices, with a line under it saying what the picked one does.
+    fn segmented(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        labels: Vec<&'static str>,
+        current: usize,
+        note: &'static str,
+        pick: fn(&mut Settings, usize),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let choices = labels.into_iter().enumerate().map(|(i, label)| {
+            button((id, i), label, i == current).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                pick(&mut this.settings, i);
+                this.save_settings();
+                cx.notify();
+            }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap_2()
+            .child(row_with(title, div().flex().flex_wrap().gap_1().children(choices)))
+            .child(div().text_xs().text_color(rgb(theme::muted())).child(note))
     }
 
     fn volume_control(&self, cx: &mut Context<Self>) -> Div {
@@ -642,7 +669,25 @@ impl Shell {
             "Appearance",
             "Theme and visual preferences",
             vec![
+                self.segmented(
+                    "layout",
+                    "Layout",
+                    LayoutMode::ALL.iter().map(|layout| layout.label()).collect(),
+                    LayoutMode::ALL.iter().position(|&layout| layout == s.layout).unwrap_or(0),
+                    s.layout.description(),
+                    |s, i| s.layout = LayoutMode::ALL[i],
+                    cx,
+                ),
                 row("Theme", theme_select),
+                self.segmented(
+                    "motion",
+                    "Animations",
+                    MotionMode::ALL.iter().map(|motion| motion.label()).collect(),
+                    MotionMode::ALL.iter().position(|&motion| motion == s.motion).unwrap_or(0),
+                    s.motion.description(),
+                    |s, i| s.motion = MotionMode::ALL[i],
+                    cx,
+                ),
                 self.toggle("Show compatibility dot", s.show_compat_dot, |s| &mut s.show_compat_dot, cx),
                 self.toggle("Animate GIF previews", s.animate_previews, |s| &mut s.animate_previews, cx),
                 row("Grid size", self.grid_size_choice(cx)),
@@ -654,7 +699,7 @@ impl Shell {
     }
 
     pub(crate) fn settings_page(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let wide = f32::from(window.viewport_size().width) >= TWO_COLUMNS_FROM + theme::SIDEBAR_WIDTH;
+        let wide = f32::from(window.viewport_size().width) >= TWO_COLUMNS_FROM + theme::nav_width();
         let column = || div().flex_1().min_w_0().flex().flex_col().gap_4();
 
         let header = div()
@@ -662,11 +707,11 @@ impl Shell {
             .items_start()
             .justify_between()
             .gap_3()
-            .child(heading(
+            .child(div().flex_1().min_w_0().child(heading(
                 "Settings",
                 "Configure global application preferences. Saved automatically; audio changes apply right away, \
                  other renderer options the next time you press Apply.",
-            ))
+            )))
             .child(ghost_button("reset-settings", "rotate-ccw", "Reset to Defaults").on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.reset_settings();

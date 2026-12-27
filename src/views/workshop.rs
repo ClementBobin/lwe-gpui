@@ -13,7 +13,7 @@ use crate::{
         WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopItem, WorkshopMode, WorkshopSort, kind_label, normalize,
     },
     ui::{
-        button, close_button, edit_text, heading, icon, icon_button, picture, primary_button, tag_chips,
+        button, close_button, edit_text, heading, icon, icon_button, picture, pill, primary_button, tag_chips,
         text_field,
         tooltip,
     },
@@ -130,7 +130,7 @@ impl Shell {
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.workshop.selected = Some(chosen.clone());
-                this.unsubscribe_armed = None;
+                this.uninstall_armed = None;
                 this.steam_note.clear();
                 this.load_creator(chosen.creator.clone(), cx);
                 if event.is_keyboard() {
@@ -355,7 +355,7 @@ impl Shell {
         let downloading = self.workshop.downloading.as_deref() == Some(item.id.as_str());
         let animate = self.settings.animate_previews;
 
-        let cover = card::cover(picture(item.preview.as_deref(), 0, animate));
+        let cover = card::cover(theme::DETAILS_WIDTH - 32., picture(item.preview.as_deref(), 0, animate));
         let title = card::title_block(
             item.title.clone(),
             Some(card::rating_row(item.rating).into_any_element()),
@@ -403,7 +403,7 @@ impl Shell {
                 .flex_col()
                 .gap_2()
                 .child(self.apply_button(ApplyTarget::Wallpaper(library_index), cx))
-                .child(self.unsubscribe_button(item.id.clone(), cx))
+                .child(self.uninstall_button("uninstall", vec![item.id.clone()], cx))
                 .into_any_element(),
             None => div().flex().gap_1().child(subscribe).children(download).child(open_in_steam).into_any_element(),
         };
@@ -426,23 +426,26 @@ impl Shell {
         content.push(facts.into_any_element());
         content.extend(tag_chips(item.tags.clone()).map(IntoElement::into_any_element));
         content.extend(card::description(&item.description).map(IntoElement::into_any_element));
-        card::panel("workshop-details", content, close, &self.details_focus, &self.details_scroll)
+        card::panel("workshop-details", Vec::new(), content, close, &self.details_focus, &self.details_scroll)
     }
 
-    /// "Unsubscribe", which asks to be pressed twice.
-    pub(crate) fn unsubscribe_button(&self, id: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        let ids = vec![id];
-        let armed = self.unsubscribe_armed.as_ref() == Some(&ids);
+    /// "Uninstall", which asks to be pressed twice. It also unsubscribes a subscribed item.
+    pub(crate) fn uninstall_button(&self, id: &'static str, keys: Vec<String>, cx: &mut Context<Self>) -> Stateful<Div> {
+        let armed = !keys.is_empty() && self.uninstall_armed.as_ref() == Some(&keys);
+        let count = keys.len();
         let label = if self.steam_job.is_some() {
-            "Waiting for Steam..."
+            "Waiting for Steam...".to_string()
         } else if armed {
-            "Click again to unsubscribe"
+            "Click again to uninstall".to_string()
+        } else if count == 1 {
+            "Uninstall".to_string()
         } else {
-            "Unsubscribe"
+            format!("Uninstall {count}")
         };
-        button("unsubscribe", label, armed).justify_center().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.press_unsubscribe(ids.clone(), cx);
-        }))
+        let button = pill(id, "trash", label, false, false)
+            .text_color(rgb(theme::red_text()))
+            .when(armed, |button| button.bg(rgb(theme::red_bg())).border_color(rgb(theme::red_border())));
+        button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.press_uninstall(keys.clone(), cx)))
     }
 
     /// Progress or result of the last Steam request.
@@ -451,7 +454,7 @@ impl Shell {
             Some(job) if job.total > 1 => {
                 let verb = match job.action {
                     steam::Action::Subscribe => "Subscribing",
-                    steam::Action::Unsubscribe => "Unsubscribing",
+                    steam::Action::Unsubscribe => "Uninstalling",
                 };
                 format!("{verb}... {}/{}", job.done, job.total)
             }
@@ -464,7 +467,7 @@ impl Shell {
         let state = &self.workshop;
         let details = state.selected.clone().map(|item| self.workshop_details(item, cx));
         let panel = if details.is_some() { theme::DETAILS_WIDTH } else { 0. };
-        let width = f32::from(window.viewport_size().width) - theme::SIDEBAR_WIDTH - panel - 2. * theme::GAP;
+        let width = f32::from(window.viewport_size().width) - theme::nav_width() - panel - 2. * theme::GAP;
         let columns = (((width + theme::GAP) / (theme::CELL + theme::GAP)) as usize).max(1);
         let view = f32::from(window.viewport_size().height);
         let top = (-f32::from(self.workshop_scroll.offset().y)).max(0.);

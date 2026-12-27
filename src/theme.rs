@@ -1,6 +1,6 @@
 //! Colors and sizes shared by every view.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Which palette the colors below come from. Set once per frame by the root view.
 static LIGHT: AtomicBool = AtomicBool::new(false);
@@ -23,13 +23,13 @@ pub fn raised() -> u32 {
     pick(0x182430, 0xe8edf3)
 }
 pub fn line() -> u32 {
-    pick(0x1f2d3b, 0xd8dfe7)
+    pick(0x22313f, 0xd8dfe7)
 }
 pub fn fg() -> u32 {
     pick(0xe8eef4, 0x121a22)
 }
 pub fn muted() -> u32 {
-    pick(0x8a9bab, 0x5b6978)
+    pick(0x93a4b5, 0x5b6978)
 }
 
 pub fn accent() -> u32 {
@@ -74,8 +74,18 @@ pub fn glow() -> u32 {
     pick(0x12232f, 0xd9e9f5)
 }
 
-pub const SIDEBAR_WIDTH: f32 = 48.;
-pub const DETAILS_WIDTH: f32 = 320.;
+pub const DETAILS_WIDTH: f32 = 344.;
+
+/// Width of the navigation column of the current layout. Set once per frame.
+static NAV_WIDTH: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_nav_width(width: f32) {
+    NAV_WIDTH.store(width as u32, Ordering::Relaxed);
+}
+
+pub fn nav_width() -> f32 {
+    NAV_WIDTH.load(Ordering::Relaxed) as f32
+}
 /// Horizontal and vertical padding of a page.
 pub const PAGE_PAD: f32 = 32.;
 pub const GAP: f32 = 16.;

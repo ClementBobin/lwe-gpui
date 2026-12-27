@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{
     ScrollHandle, UniformListScrollHandle, WindowId,
-    ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window, WindowAppearance, deferred, div, linear_color_stop,
+    AnyElement, ClickEvent, Context, Div, FocusHandle, IntoElement, Render, SharedString, Window, WindowAppearance, deferred, div, linear_color_stop,
     linear_gradient, point, prelude::*, px, rgb,
 };
 
@@ -26,12 +26,13 @@ use crate::{
         workshop::{self, Query as WorkshopQuery},
     },
     theme,
+    ui::motion,
     transitions::{self, PlaylistLayer, TransitionState},
     types::{
         hidden,
         properties::{self, Properties},
         startup::{LastApplied, Pick, StartupMode, parse_pick},
-        needs_test, switch_due, Command, Compat, CompatRecord, DISCOVER_LIMIT, DISCOVER_SECTIONS, Display, DisplayGroup, Filters,
+        needs_test, switch_due, Command, LayoutMode, Compat, CompatRecord, DISCOVER_LIMIT, DISCOVER_SECTIONS, Display, DisplayGroup, Filters,
         LibrarySort, PAGE_SIZE, Page, Playlist, PlaylistDraft, parse_interval, Running, SectionState, Settings, TREND_DAYS, ThemeMode,
         Wallpaper, WallpaperMeta, WallpaperOverride, WorkshopMode, WorkshopSort, WorkshopState, find_section,
     },
@@ -51,10 +52,8 @@ pub struct Shell {
     pub(crate) library_applied: String,
     /// Counts keystrokes in the search boxes, so only the last one of a burst runs the search.
     pub(crate) search_epoch: u64,
-    /// The wallpaper whose Uninstall button was pressed once and now waits for a second press.
-    pub(crate) uninstall_armed: Option<String>,
-    /// The wallpapers whose Unsubscribe button was pressed once and now waits for a second press.
-    pub(crate) unsubscribe_armed: Option<Vec<String>>,
+    /// The wallpapers whose Uninstall button was pressed once and now waits for a second press.
+    pub(crate) uninstall_armed: Option<Vec<String>>,
     /// The subscribe or unsubscribe request waiting for Steam's answers.
     pub(crate) steam_job: Option<SteamJob>,
     /// Subscribe and unsubscribe helpers still running, including those waiting for a download.
@@ -83,9 +82,18 @@ pub struct Shell {
     pub(crate) meta: HashMap<String, WallpaperMeta>,
     /// The open dropdown of the details panel, and whether its Settings block is expanded.
     pub(crate) menu: Option<DetailsMenu>,
-    pub(crate) settings_open: bool,
-    /// The Properties block of the details panel is expanded.
-    pub(crate) properties_open: bool,
+    pub(crate) details_tab: DetailsTab,
+    /// The tab and the page shown before, so the selection marker can slide from there.
+    pub(crate) tab_from: DetailsTab,
+    pub(crate) page_from: Page,
+    /// When the current page was opened: its cards animate in for a moment after that.
+    pub(crate) entered: Instant,
+    /// The message floating over the page, and which one it is (so only its own timer ends it).
+    pub(crate) toast: Option<SharedString>,
+    toast_epoch: u64,
+    last_status: SharedString,
+    /// The desktop asked for less motion when the app started.
+    system_reduced_motion: bool,
     /// Adjustable properties of the wallpapers selected so far, by wallpaper key.
     pub(crate) properties: HashMap<String, Properties>,
     /// The "scan all wallpapers" run in progress, and why the last one stopped early.
@@ -188,6 +196,18 @@ pub struct SteamJob {
     pub action: steam::Action,
     pub done: usize,
     pub total: usize,
+}
+
+/// The tabs of the details panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DetailsTab {
+    Info,
+    Settings,
+    Properties,
+}
+
+impl DetailsTab {
+    pub const ALL: [DetailsTab; 3] = [DetailsTab::Info, DetailsTab::Settings, DetailsTab::Properties];
 }
 
 /// A dropdown that opens inside the details panel.
@@ -295,7 +315,6 @@ impl Shell {
             library_applied: String::new(),
             search_epoch: 0,
             uninstall_armed: None,
-            unsubscribe_armed: None,
             steam_job: None,
             steam_helpers: 0,
             steam_note: String::new(),
@@ -311,8 +330,14 @@ impl Shell {
             compat: config::load("compatibility.json"),
             meta: HashMap::new(),
             menu: None,
-            settings_open: true,
-            properties_open: true,
+            details_tab: DetailsTab::Info,
+            tab_from: DetailsTab::Info,
+            page_from: Page::Installed,
+            entered: Instant::now(),
+            toast: None,
+            toast_epoch: 0,
+            last_status: "No active wallpaper".into(),
+            system_reduced_motion: crate::system::motion::prefers_reduced(),
             properties: HashMap::new(),
             scan: None,
             scan_note: String::new(),
@@ -469,25 +494,44 @@ impl Shell {
         }
     }
 
-    /// Unsubscribes on the second press for the same wallpapers. Returns whether it started.
-    pub(crate) fn press_unsubscribe(&mut self, ids: Vec<String>, cx: &mut Context<Self>) -> bool {
-        if self.steam_job.is_some() {
-            return false;
+    /// Uninstalls on the second press for the same wallpapers.
+    pub(crate) fn press_uninstall(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        if self.steam_job.is_some() || keys.is_empty() {
+            return;
         }
-        if self.unsubscribe_armed.as_ref() != Some(&ids) {
-            self.unsubscribe_armed = Some(ids);
+        if self.uninstall_armed.as_ref() != Some(&keys) {
+            self.uninstall_armed = Some(keys);
             cx.notify();
-            return false;
+            return;
         }
-        self.steam_request(steam::Action::Unsubscribe, ids, cx);
-        true
+        self.uninstall(keys, cx);
+    }
+
+    /// Whether Steam put this wallpaper there because of a subscription (not a local folder
+    /// or a steamcmd download).
+    fn is_subscribed(&self, key: &str) -> bool {
+        let own = config::data_dir();
+        let dir = self.library.iter().find(|w| w.key() == key).and_then(|w| w.dir.as_ref());
+        steam::is_item_id(key) && dir.is_none_or(|dir| !dir.starts_with(&own))
+    }
+
+    /// Removes wallpapers. A subscribed one is unsubscribed first, and its files are deleted
+    /// once Steam has agreed (else Steam would download them again). Others are just deleted.
+    fn uninstall(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        self.uninstall_armed = None;
+        let (subscribed, local): (Vec<String>, Vec<String>) = keys.into_iter().partition(|key| self.is_subscribed(key));
+        self.delete_folders(&local, cx);
+        if !subscribed.is_empty() {
+            self.steam_request(steam::Action::Unsubscribe, subscribed, cx);
+        }
+        cx.notify();
     }
 
     /// Asks Steam, through the Steamworks SDK, to subscribe to or unsubscribe from these items.
     /// One request at a time; a download that follows a subscription does not block the next.
     pub(crate) fn steam_request(&mut self, action: steam::Action, mut ids: Vec<String>, cx: &mut Context<Self>) {
         ids.retain(|id| steam::is_item_id(id));
-        self.unsubscribe_armed = None;
+        self.uninstall_armed = None;
         if self.steam_job.is_some() {
             return;
         }
@@ -531,7 +575,7 @@ impl Shell {
                 let finished = !answered && (done >= total || closed);
                 let alive = this.update(cx, |shell, cx| {
                     if finished {
-                        shell.finish_steam_request(action, &succeeded, total, error.as_deref());
+                        shell.finish_steam_request(action, &succeeded, total, error.as_deref(), cx);
                     } else if let Some(job) = shell.steam_job.as_mut().filter(|_| !answered) {
                         job.done = done;
                     }
@@ -564,7 +608,14 @@ impl Shell {
         }
     }
 
-    fn finish_steam_request(&mut self, action: steam::Action, succeeded: &[String], total: usize, error: Option<&str>) {
+    fn finish_steam_request(
+        &mut self,
+        action: steam::Action,
+        succeeded: &[String],
+        total: usize,
+        error: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         self.steam_job = None;
         let count = succeeded.len();
         let plural = if total == 1 { "" } else { "s" };
@@ -577,11 +628,10 @@ impl Shell {
             }
             steam::Action::Unsubscribe => {
                 self.unsubscribed.extend(succeeded.iter().cloned());
-                for id in succeeded {
-                    self.checked.remove(id);
-                }
+                // Before the library drops them, while their folders are still known.
+                self.delete_folders(succeeded, cx);
                 self.refresh_library();
-                format!("Unsubscribed from {count} of {total} item{plural}")
+                format!("Uninstalled {count} of {total} item{plural}")
             }
         };
         if let Some(error) = error.filter(|_| count < total) {
@@ -613,42 +663,64 @@ impl Shell {
         .detach();
     }
 
-    /// Deletes an installed wallpaper's folder, after stopping it on every monitor.
-    /// For a Workshop item that is still subscribed, Steam may download it again.
-    pub(crate) fn uninstall(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(wallpaper) = self.library.get(index) else { return };
-        let Some(dir) = wallpaper.dir.clone() else { return };
-        // Only ever delete what really is a wallpaper folder.
-        if !dir.join("project.json").is_file() {
-            self.status = "Not removed: this folder has no project.json".into();
+    /// Deletes the folders of these installed wallpapers, after stopping them everywhere.
+    fn delete_folders(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        let mut doomed: Vec<(String, String, PathBuf)> = Vec::new();
+        let mut playing: Vec<String> = Vec::new();
+        for (index, wallpaper) in self.library.iter().enumerate() {
+            let key = wallpaper.key();
+            let Some(dir) = wallpaper.dir.clone().filter(|_| keys.contains(&key)) else { continue };
+            // Only ever delete what really is a wallpaper folder.
+            if !dir.join("project.json").is_file() {
+                self.status = "Not removed: this folder has no project.json".into();
+                continue;
+            }
+            playing.extend(self.screens.iter().filter(|&&(_, w)| w == index).map(|(screen, _)| screen.clone()));
+            doomed.push((key, wallpaper.title.clone(), dir));
+        }
+        if doomed.is_empty() {
             return;
         }
-        let key = wallpaper.key();
-        let title = wallpaper.title.clone();
-        let playing: Vec<String> =
-            self.screens.iter().filter(|&&(_, w)| w == index).map(|(screen, _)| screen.clone()).collect();
         for screen in playing {
             self.stop_screen(&screen);
         }
-        self.uninstall_armed = None;
-        self.status = format!("Removing {title}...").into();
-        cx.notify();
+        for (key, ..) in &doomed {
+            self.checked.remove(key);
+        }
+        let what = match doomed.as_slice() {
+            [(_, title, _)] => title.clone(),
+            many => format!("{} wallpapers", many.len()),
+        };
+        self.status = format!("Removing {what}...").into();
 
         cx.spawn(async move |this, cx| {
-            let removed = cx
+            let (removed, failed) = cx
                 .background_executor()
-                .spawn(async move { std::fs::remove_dir_all(&dir).map_err(|error| error.to_string()) })
+                .spawn(async move {
+                    let mut removed = Vec::new();
+                    let mut failed = None;
+                    for (key, _, dir) in doomed {
+                        match std::fs::remove_dir_all(&dir) {
+                            Ok(()) => removed.push(key),
+                            // Steam may have been quicker.
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => removed.push(key),
+                            Err(error) => failed = Some(error.to_string()),
+                        }
+                    }
+                    (removed, failed)
+                })
                 .await;
             let _ = this.update(cx, |shell, cx| {
-                match removed {
-                    Ok(()) => {
-                        shell.refresh_library();
-                        shell.meta.remove(&key);
-                        shell.refresh_active();
-                        shell.status = format!("Removed {title}").into();
-                    }
-                    Err(error) => shell.status = format!("Could not remove {title}: {error}").into(),
+                shell.refresh_library();
+                for key in removed {
+                    shell.meta.remove(&key);
                 }
+                shell.refresh_active();
+                shell.status = match failed {
+                    None => format!("Removed {what}"),
+                    Some(error) => format!("Could not remove {what}: {error}"),
+                }
+                .into();
                 cx.notify();
             });
         })
@@ -1064,7 +1136,6 @@ impl Shell {
         self.menu = None;
         self.popup = None;
         self.uninstall_armed = None;
-        self.unsubscribe_armed = None;
         self.steam_note.clear();
         let wallpaper = &self.library[index];
         if let (Some(dir), false) = (wallpaper.dir.clone(), self.meta.contains_key(&wallpaper.key())) {
@@ -1799,6 +1870,75 @@ impl Shell {
 }
 
 impl Shell {
+    /// Shows each new status for a moment over the page.
+    fn watch_status(&mut self, cx: &mut Context<Self>) {
+        if self.status == self.last_status {
+            return;
+        }
+        self.last_status = self.status.clone();
+        self.toast = Some(self.status.clone());
+        self.toast_epoch += 1;
+        let epoch = self.toast_epoch;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |shell, cx| {
+                if shell.toast_epoch == epoch {
+                    shell.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn toast_view(&self) -> Option<Div> {
+        let text = self.toast.clone()?;
+        let bubble = div()
+            .px_4()
+            .py_3()
+            .rounded_lg()
+            .bg(rgb(theme::raised()))
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .shadow_lg()
+            .child(text);
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .bottom(px(84.))
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(motion::enter(bubble, ("toast", self.toast_epoch as usize))),
+        )
+    }
+
+    /// The details of the selected wallpaper: its own column, or a drawer over the page.
+    fn details_area(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.page != Page::Installed {
+            return None;
+        }
+        let docked = self.settings.layout.docks_details();
+        match self.selected {
+            Some(index) if docked => Some(self.details(index, window, cx).into_any_element()),
+            None if docked => Some(self.no_details().into_any_element()),
+            Some(index) => {
+                let drawer = div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .flex()
+                    .occlude()
+                    .shadow_lg()
+                    .child(self.details(index, window, cx));
+                Some(motion::slide_from_right(drawer, "details-drawer", theme::DETAILS_WIDTH))
+            }
+            None => None,
+        }
+    }
+
     /// Keeps the focus somewhere useful: on the window at start and when the focused element
     /// disappears, and back where it was once a menu closes.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1826,6 +1966,10 @@ impl Render for Shell {
             ThemeMode::System => matches!(window.appearance(), WindowAppearance::Light | WindowAppearance::VibrantLight),
         };
         theme::set_light(light);
+        let layout = self.settings.layout;
+        theme::set_nav_width(layout.nav_width());
+        motion::set_level(self.settings.motion.level(self.system_reduced_motion));
+        self.watch_status(cx);
         self.keep_focus(window, cx);
         if !self.appearance_watched {
             self.appearance_watched = true;
@@ -1838,11 +1982,10 @@ impl Render for Shell {
             Page::Displays => self.displays_page(cx).into_any_element(),
             Page::Settings => self.settings_page(window, cx).into_any_element(),
         };
-        let details = self
-            .selected
-            .filter(|_| self.page == Page::Installed)
-            .map(|index| self.details(index, window, cx));
-        let status_bar = self.settings.show_status_bar.then(|| self.status_bar(cx));
+        let content = motion::enter(div().size_full().child(content), ("page", self.page as usize));
+        let details = self.details_area(window, cx);
+        let floating = layout == LayoutMode::Tabs;
+        let status_bar = self.settings.show_status_bar.then(|| self.status_bar(floating, cx));
         let logs = self.show_logs.then(|| self.logs_modal(cx));
         // While a menu is open, a see-through layer under it catches the click that closes it.
         let backdrop = self.popup.is_some().then(|| {
@@ -1877,16 +2020,19 @@ impl Render for Shell {
             .on_key_down(cx.listener(Self::on_window_key))
             .text_color(rgb(theme::fg()))
             .text_sm()
+            .children(floating.then(|| self.top_nav(window, cx)))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
+                    .relative()
                     .flex()
-                    .child(self.sidebar(cx))
+                    .children((!floating).then(|| self.side_nav(layout == LayoutMode::Sidebar, cx)))
                     .child(div().flex_1().min_w_0().h_full().child(content))
                     .children(details),
             )
             .children(status_bar)
+            .children(self.toast_view())
             .children(logs)
             .children(backdrop)
     }
