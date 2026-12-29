@@ -482,8 +482,7 @@ impl Shell {
                     this.schedule_search(true, cx);
                 }
             }));
-        let room = view - 170.;
-        let filter = self.filter_menu(self.workshop_filter_sections(), room, cx);
+        let filter = self.filter_button(cx);
         let sort = self.sort_menu(
             state.sort.label(),
             "arrow-down",
@@ -601,6 +600,7 @@ impl Shell {
                     .gap_3()
                     .p(px(theme::PAGE_PAD))
                     .child(toolbar)
+                    .children(self.filters_open.then(|| self.filter_panel(self.workshop_filter_sections(), 300., cx)))
                     .children(section_title)
                     .child(div().relative().flex_1().min_h_0().child(scroll_area).children(to_top)),
             )

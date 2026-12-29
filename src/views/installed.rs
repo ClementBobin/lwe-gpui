@@ -389,8 +389,7 @@ impl Shell {
             }
         }));
 
-        let room = f32::from(window.viewport_size().height) - 170.;
-        let filter = self.filter_menu(self.installed_filter_sections(), room, cx);
+        let filter = self.filter_button(cx);
         let sort = self.sort_menu(
             self.library_sort.label(),
             if self.sort_desc { "arrow-down" } else { "arrow-up" },
@@ -473,6 +472,9 @@ impl Shell {
             .pt_4()
             .gap_3()
             .child(toolbar)
+            .children(self.filters_open.then(|| {
+                self.filter_panel(self.installed_filter_sections(), 300., cx).mr(px(covered))
+            }))
             .children(note)
             .children(self.multi_select.then(|| self.selection_bar(&shown_keys, cx)))
             .children(self.steam_line().map(|line| line.flex().justify_center()))

@@ -1,6 +1,7 @@
 //! The root view and the state shared by every screen.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeSet, HashMap},
     path::PathBuf,
     sync::Arc,
@@ -155,6 +156,8 @@ pub struct Shell {
     pub(crate) root_focus: FocusHandle,
     /// The open menu or log window.
     pub(crate) popup_focus: FocusHandle,
+    /// Whether the panel of filter chips is showing under the toolbar.
+    pub(crate) filters_open: bool,
     pub(crate) details_focus: FocusHandle,
     /// The wallpaper grid is one Tab stop; the arrows move `grid_cursor` inside it.
     pub(crate) grid_focus: FocusHandle,
@@ -187,6 +190,8 @@ pub struct Shell {
     pub(crate) displays_playlist: Option<usize>,
     /// Playlists page: the playlist whose Delete button waits for a second press.
     pub(crate) delete_armed: Option<usize>,
+    /// Playlists page: the scroll position of each playlist's row of wallpapers.
+    pub(crate) playlist_scrolls: RefCell<Vec<ScrollHandle>>,
     /// Settings page: the section shown, and the search typed above it.
     pub(crate) settings_section: usize,
     pub(crate) settings_query: String,
@@ -248,7 +253,6 @@ pub enum Screens {
 /// The one menu that can float over the page at a time.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Popup {
-    Filters,
     Sort,
     /// A drop-down of the Settings page.
     Setting(SettingMenu),
@@ -384,6 +388,7 @@ impl Shell {
             details_scroll: ScrollHandle::new(),
             root_focus: cx.focus_handle(),
             popup_focus: cx.focus_handle(),
+            filters_open: false,
             details_focus: cx.focus_handle(),
             grid_focus: cx.focus_handle().tab_index(0).tab_stop(true),
             grid_cursor: 0,
@@ -405,6 +410,7 @@ impl Shell {
             appearance_watched: false,
             displays_playlist: None,
             delete_armed: None,
+            playlist_scrolls: RefCell::new(Vec::new()),
             settings_section: 0,
             settings_query: String::new(),
             settings_focus: cx.focus_handle(),
@@ -1839,12 +1845,14 @@ impl Shell {
     }
 
     pub(crate) fn new_playlist(&mut self) {
+        self.filters_open = false;
         let name = format!("Playlist {}", self.playlists.len() + 1);
         self.popup = None;
         self.draft = Some(PlaylistDraft::new(None, Playlist::new(name)));
     }
 
     pub(crate) fn edit_playlist(&mut self, index: usize) {
+        self.filters_open = false;
         self.popup = None;
         self.draft = Some(PlaylistDraft::new(Some(index), self.playlists[index].clone()));
     }
@@ -1888,7 +1896,8 @@ impl Shell {
             _ => {}
         }
         self.playlists.remove(index);
-        // Both are kept by playlist position, which just shifted.
+        // These are kept by playlist position, which just shifted.
+        self.playlist_scrolls.borrow_mut().clear();
         self.delete_armed = None;
         self.displays_playlist = None;
         self.save_playlists();

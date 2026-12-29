@@ -1,15 +1,31 @@
-use gpui::{AnyElement, ClickEvent, Context, Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
+use crate::ui::keyboard::Keyboard as _;
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, IsZero, Pixels, Point, ScrollHandle, Stateful, Window, div, point, prelude::*, px, rgb,
+};
 
 use crate::{
     app::{ApplyTarget, Shell, Step},
     theme,
-    ui::{artwork, ghost_button, page_title, primary_button, tinted_button},
+    ui::{artwork, ghost_button, icon, page_title, primary_button, tinted_button},
 };
 
-/// Side of a wallpaper thumbnail in a playlist card.
-const THUMB: f32 = 64.;
-/// Thumbnails shown before the rest is summed up as "+N".
-const MAX_THUMBS: usize = 24;
+/// Side of a wallpaper tile in a playlist row, and the gap between tiles.
+const TILE: f32 = 150.;
+const TILE_GAP: f32 = 12.;
+/// Padding at both ends of a row, so the first and last tile do not touch the card edge.
+const ROW_PAD: f32 = 16.;
+
+/// Whether the row of wallpapers can take this wheel event, so the page must stay where it is.
+/// `at` is where the row stood before it; at either end the page scrolls on.
+fn row_takes_wheel(at: Pixels, scroll: &ScrollHandle, delta: Point<Pixels>) -> bool {
+    // A touchpad swipe that is mostly vertical carries a little sideways noise: leave that to the page.
+    if !delta.x.is_zero() && f32::from(delta.y).abs() > f32::from(delta.x).abs() {
+        return false;
+    }
+    let step = f32::from(if delta.x.is_zero() { delta.y } else { delta.x });
+    let (at, end) = (f32::from(at), -f32::from(scroll.max_offset().x));
+    if step < 0. { at > end + 2. } else { step > 0. && at < -2. }
+}
 
 impl Shell {
     /// The list of playlists, or the editor while one is being created or edited.
@@ -17,11 +33,58 @@ impl Shell {
         if self.draft.is_some() {
             self.playlist_editor(window, cx).into_any_element()
         } else {
-            self.playlist_list(cx).into_any_element()
+            self.playlist_list(window, cx).into_any_element()
         }
     }
 
-    fn playlist_card(&self, index: usize, cx: &mut Context<Self>) -> Div {
+    /// The scroll position of a playlist's row (created the first time it is needed).
+    fn playlist_scroll(&self, index: usize) -> ScrollHandle {
+        let mut handles = self.playlist_scrolls.borrow_mut();
+        while handles.len() <= index {
+            handles.push(ScrollHandle::new());
+        }
+        handles[index].clone()
+    }
+
+    /// A round arrow that pages a playlist row. `towards` is -1 for left and +1 for right.
+    fn row_arrow(
+        &self,
+        index: usize,
+        towards: f32,
+        scroll: &ScrollHandle,
+        max: f32,
+        visible: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let scroll = scroll.clone();
+        let left = towards < 0.;
+        let button = div()
+            .id((if left { "playlist-left" } else { "playlist-right" }, index))
+            .keyboard()
+            .absolute()
+            .top(px(12. + TILE / 2. - 14.))
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .bg(rgb(theme::card()))
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .hover(|style| style.bg(rgb(theme::raised())))
+            .child(icon(if left { "arrow-left" } else { "arrow-right" }, 14., theme::fg()));
+        let button = if left { button.left_2() } else { button.right_2() };
+        button.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            let now = -f32::from(scroll.offset().x);
+            // Almost a full page, so the tile at the edge stays visible as a landmark.
+            let target = (now + towards * visible * 0.8).clamp(0., max);
+            scroll.set_offset(point(px(-target), px(0.)));
+            cx.notify();
+        }))
+    }
+
+    fn playlist_card(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> Div {
         let playlist = &self.playlists[index];
         let items = self.playlist_items(playlist);
         let running = self.running.is_some_and(|run| run.playlist == index);
@@ -103,42 +166,66 @@ impl Shell {
             actions.child(self.apply_button(ApplyTarget::Playlist(index), cx))
         };
 
-        let thumbs = items.iter().take(MAX_THUMBS).map(|&i| {
+        // How far the row can scroll. The row is as wide as the card, which is the page minus
+        // the sidebar, the page padding and the card border.
+        let scroll = self.playlist_scroll(index);
+        let visible = f32::from(window.viewport_size().width) - theme::nav_width() - 2. * theme::PAGE_PAD - 2.;
+        let count = items.len() as f32;
+        let content = 2. * ROW_PAD + count * TILE + (count - 1.).max(0.) * TILE_GAP;
+        let max = (content - visible).max(0.);
+        let position = (-f32::from(scroll.offset().x)).clamp(0., max);
+
+        let tiles = items.iter().map(|&i| {
             div()
-                .size(px(THUMB))
+                .size(px(TILE))
                 .flex_none()
-                .rounded_lg()
+                .rounded_xl()
                 .overflow_hidden()
+                .border_1()
+                .border_color(rgb(theme::line()))
                 .child(artwork(&self.library[i], i, self.settings.animate_previews))
         });
-        let more = (count > MAX_THUMBS).then(|| {
-            div()
-                .size(px(THUMB))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .bg(rgb(theme::raised()))
-                .text_color(rgb(theme::muted()))
-                .child(format!("+{}", count - MAX_THUMBS))
-        });
+        // The mouse wheel over the row moves it sideways (GPUI turns the vertical wheel into a
+        // horizontal scroll on a row that only scrolls horizontally); the arrows page it.
+        let (wheel, at) = (scroll.clone(), scroll.offset().x);
+        let row = div()
+            .id(("playlist-row-wheel", index))
+            .on_scroll(move |event, window, cx| {
+                if row_takes_wheel(at, &wheel, event.delta.pixel_delta(window.line_height())) {
+                    cx.stop_propagation();
+                }
+            })
+            .relative()
+            .py_3()
+            .child(
+                div()
+                    .id(("playlist-row", index))
+                    .keyboard()
+                    .flex()
+                    .gap(px(TILE_GAP))
+                    .px(px(ROW_PAD))
+                    .overflow_x_scroll()
+                    .track_scroll(&scroll)
+                    .children(tiles),
+            )
+            .children((position > 1.).then(|| self.row_arrow(index, -1., &scroll, max, visible, cx)))
+            .children((position < max - 1.).then(|| self.row_arrow(index, 1., &scroll, max, visible, cx)));
 
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .gap_3()
-            .p_4()
             .rounded_xl()
+            .overflow_hidden()
             .bg(rgb(theme::card()))
             .border_1()
             .border_color(rgb(if running { theme::accent() } else { theme::line() }))
-            .child(div().flex().flex_wrap().items_center().gap_2().child(title).child(actions.child(edit).child(delete)))
-            .child(div().flex().flex_wrap().gap_2().children(thumbs).children(more))
+            .child(div().flex().flex_wrap().items_center().gap_2().px_4().pt_4().pb_1().child(title).child(actions.child(edit).child(delete)))
+            .child(row)
     }
 
-    fn playlist_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let cards: Vec<Div> = (0..self.playlists.len()).map(|i| self.playlist_card(i, cx)).collect();
+    fn playlist_list(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let cards: Vec<Div> = (0..self.playlists.len()).map(|i| self.playlist_card(i, window, cx)).collect();
         let empty = self.playlists.is_empty().then(|| {
             div()
                 .text_color(rgb(theme::muted()))

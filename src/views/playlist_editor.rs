@@ -252,8 +252,7 @@ impl Shell {
                 );
                 this.pick_cursor = 0;
             }));
-        let room = f32::from(window.viewport_size().height) - 170.;
-        let filter = self.filter_menu(self.installed_filter_sections(), room.min(420.), cx);
+        let filter = self.filter_button(cx);
         let sort = self.sort_menu(
             draft.sort.label(),
             if draft.sort_desc { "arrow-down" } else { "arrow-up" },
@@ -343,6 +342,7 @@ impl Shell {
                     .child(direction)
                     .child(select_all),
             )
+            .children(self.filters_open.then(|| self.filter_panel(self.installed_filter_sections(), 260., cx)))
             .child(grid)
             .child(div().flex_none().text_xs().text_color(rgb(theme::muted())).child(selected))
             .child(self.chips(&draft.playlist.keys, cx));

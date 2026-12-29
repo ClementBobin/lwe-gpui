@@ -16,6 +16,7 @@ impl Shell {
         }
         self.page = page;
         self.popup = None;
+        self.filters_open = false;
         self.show_logs = false;
         // The hidden view does not stay open behind your back.
         if self.view_hidden {
@@ -69,6 +70,8 @@ impl Shell {
             self.popup = None;
         } else if self.show_logs {
             self.show_logs = false;
+        } else if self.filters_open {
+            self.filters_open = false;
         } else if self.page == Page::Installed && self.selected.is_some() {
             self.selected = None;
             self.menu = None;

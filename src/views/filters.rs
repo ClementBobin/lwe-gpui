@@ -1,4 +1,4 @@
-//! The filter menu and the sort menu, shared by the Installed and Workshop screens.
+//! The filter panel and the sort menu, shared by the Installed and Workshop screens.
 
 use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, Stateful, deferred, div, prelude::*, px, rgb};
@@ -7,7 +7,7 @@ use crate::{
     app::{Popup, Shell},
     theme,
     types::{FilterGroup, Filters, Page},
-    ui::{color_dot, icon, pill, popup_item, popup_label, popup_rule},
+    ui::{color_dot, icon, icon_button, pill, popup_item, popup_label, popup_rule, tooltip},
 };
 
 /// One choice of a filter category.
@@ -25,10 +25,6 @@ pub struct FilterSection {
     pub group: FilterGroup,
     pub options: Vec<FilterOption>,
 }
-
-/// Rows shown at once in a category before it scrolls.
-const VISIBLE_ROWS: f32 = 4.;
-const ROW: f32 = 28.;
 
 impl Shell {
     /// The filters of the screen that is showing.
@@ -57,120 +53,106 @@ impl Shell {
         }
     }
 
-    /// The "N Filters" button and its menu. `max_height` is the room below the button.
-    pub(crate) fn filter_menu(&self, sections: Vec<FilterSection>, max_height: f32, cx: &mut Context<Self>) -> Div {
-        let filters = self.current_filters();
-        let count = filters.count();
-        let open = self.popup == Some(Popup::Filters);
-        let label = if count == 0 { "Filters".to_string() } else { format!("{count} Filters") };
-        let button = pill("filters-pill", "sliders", label, true, open || count > 0).on_click(cx.listener(
-            |this, _: &ClickEvent, _, cx| {
-                this.popup = if this.popup == Some(Popup::Filters) { None } else { Some(Popup::Filters) };
+    /// The funnel button. It shows how many filters are on, and opens the panel.
+    pub(crate) fn filter_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let count = self.current_filters().count();
+        let on = self.filters_open || count > 0;
+        let color = if on { theme::accent() } else { theme::fg() };
+        icon_button("filters-pill", "sliders")
+            .when(count > 0, |button| button.w_auto().px_2().gap_1().child(div().text_color(rgb(color)).child(count.to_string())))
+            .border_1()
+            .border_color(rgb(if on { theme::accent() } else { theme::line() }))
+            .bg(rgb(if on { theme::accent_soft() } else { theme::card() }))
+            .tooltip(tooltip("Filters"))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.filters_open = !this.filters_open;
+                this.popup = None;
                 cx.notify();
-            },
-        ));
+            }))
+    }
 
-        let panel = open.then(|| {
-            let header = div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_between()
-                .h(px(36.))
-                .px_3()
-                .child(popup_label("FILTERS"))
-                .child(
-                    div()
-                        .id("filters-clear")
-                        .keyboard()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .text_xs()
-                        .hover(|style| style.bg(rgb(theme::raised())))
-                        .child(icon("x", 12., theme::fg()))
-                        .child("Clear All")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.current_filters_mut().clear();
-                            this.filters_changed(cx);
-                        })),
-                );
-
-            let blocks = sections.into_iter().enumerate().map(|(section_index, section)| {
-                let group = section.group;
-                let selected = filters.set(group).len();
-                let rows = section.options.into_iter().enumerate().map(|(option_index, option)| {
-                    let on = filters.set(group).contains(&option.key);
-                    let key = option.key;
-                    popup_item(
-                        ("filter-option", (section_index << 16) | option_index),
-                        on,
-                        div().flex().items_center().gap_2().children(option.dot.map(color_dot)).child(option.label),
-                    )
+    /// Every category side by side as chips, under the toolbar.
+    pub(crate) fn filter_panel(&self, sections: Vec<FilterSection>, max_height: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let filters = self.current_filters();
+        let groups = sections.into_iter().enumerate().map(|(section_index, section)| {
+            let group = section.group;
+            let selected = filters.set(group).len();
+            let chips = section.options.into_iter().enumerate().map(|(option_index, option)| {
+                let on = filters.set(group).contains(&option.key);
+                let key = option.key;
+                div()
+                    .id(("filter-option", (section_index << 16) | option_index))
+                    .keyboard()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .h(px(30.))
+                    .px_3()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(if on { theme::accent() } else { theme::line() }))
+                    .when(on, |chip| chip.bg(rgb(theme::accent_soft())))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::raised())))
+                    .children(option.dot.map(color_dot))
+                    .children(on.then(|| icon("check", 12., theme::accent())))
+                    .child(option.label)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.current_filters_mut().toggle(group, &key);
                         this.filters_changed(cx);
                     }))
-                });
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .border_t_1()
-                    .border_color(rgb(theme::line()))
-                    .pb_1()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_between()
-                            .h(px(30.))
-                            .px_3()
-                            .child(popup_label(section.title))
-                            .children((selected > 0).then(|| popup_label(format!("{selected} SELECTED")))),
-                    )
-                    .child(
-                        div()
-                            .id(("filter-list", section_index))
-                            .flex()
-                            .flex_col()
-                            .px_1()
-                            .max_h(px(VISIBLE_ROWS * ROW))
-                            .overflow_y_scroll()
-                            .children(rows),
-                    )
             });
-
-            deferred(
-                div()
-                    .id("filters-panel")
-                    .track_focus(&self.popup_focus)
-                    .tab_group()
-                    .absolute()
-                    .top_10()
-                    .right_0()
-                    .w(px(240.))
-                    .max_h(px(max_height.max(240.)))
-                    .overflow_y_scroll()
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .rounded_xl()
-                    .bg(rgb(theme::card()))
-                    .border_1()
-                    .border_color(rgb(theme::line()))
-                    .child(header)
-                    .children(blocks),
-            )
-            .with_priority(2)
+            let title = if selected > 0 {
+                format!("{} - {selected} selected", section.title)
+            } else {
+                section.title.to_string()
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                // Tags are by far the longest list.
+                .max_w(px(if group == FilterGroup::Tags { 420. } else { 260. }))
+                .child(div().text_xs().text_color(rgb(theme::muted())).child(title))
+                .child(div().flex().flex_wrap().gap_1().children(chips))
         });
+        let clear = div()
+            .id("filters-clear")
+            .keyboard()
+            .flex()
+            .items_center()
+            .self_end()
+            .gap_2()
+            .h(px(30.))
+            .px_2()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(rgb(theme::accent()))
+            .hover(|style| style.bg(rgb(theme::raised())))
+            .child(icon("x", 13., theme::accent()))
+            .child("Clear all")
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.current_filters_mut().clear();
+                this.filters_changed(cx);
+            }));
 
-        div().relative().child(button).children(panel)
+        div()
+            .id("filters-panel")
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .gap_5()
+            .px_4()
+            .py_3()
+            .max_h(px(max_height))
+            .overflow_y_scroll()
+            .rounded_xl()
+            .bg(rgb(theme::card()))
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .children(groups)
+            .child(clear)
     }
 
     /// The sort button and its menu. `choices` are the sort orders and `current` the one in use;
