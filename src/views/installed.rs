@@ -55,7 +55,7 @@ impl Shell {
             })
             .opacity(opacity)
             .cursor_pointer()
-            .when(motion::full(), |card| card.hover(|style| style.top(px(-3.))))
+            .when(motion::full(), |card| card.hover(|style| style.top(px(-theme::custom().animation.hover_lift_px))))
             .child(artwork(wallpaper, index, self.settings.animate_previews))
             .child(
                 div()
@@ -354,7 +354,7 @@ impl Shell {
         let shown_keys: Vec<String> = shown.iter().map(|&i| self.library[i].key()).collect();
 
         // The drawer of the rail layout floats over the grid and takes no room.
-        let details = if self.settings.layout.docks_details() { theme::DETAILS_WIDTH } else { 0. };
+        let details = if self.settings.layout.docks_details() { theme::details_width() } else { 0. };
         let width = f32::from(window.viewport_size().width)
             - theme::nav_width()
             - details
@@ -370,7 +370,7 @@ impl Shell {
 
         // An open drawer covers the right edge, so the toolbar keeps clear of it.
         let covered = if !self.settings.layout.docks_details() && self.selected.is_some() {
-            theme::DETAILS_WIDTH - PAD
+            theme::details_width() - PAD
         } else {
             0.
         };

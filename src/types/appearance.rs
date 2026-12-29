@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::custom_theme::Sizes;
+
 /// Where the navigation sits and how the details panel opens.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -34,10 +36,10 @@ impl LayoutMode {
         }
     }
 
-    pub fn nav_width(self) -> f32 {
+    pub fn nav_width(self, sizes: &Sizes) -> f32 {
         match self {
-            LayoutMode::Sidebar => 208.,
-            LayoutMode::Rail => 68.,
+            LayoutMode::Sidebar => sizes.sidebar_width,
+            LayoutMode::Rail => sizes.rail_width,
             LayoutMode::Tabs => 0.,
         }
     }

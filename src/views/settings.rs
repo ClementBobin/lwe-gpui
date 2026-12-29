@@ -1,19 +1,32 @@
 use crate::ui::keyboard::Keyboard as _;
-use gpui::{ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, deferred, div, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, FontWeight, KeyDownEvent, Stateful, Window, deferred, div, prelude::*, px, rgb};
 
 use crate::{
     app::{Popup, SettingMenu, Shell},
     theme,
     types::{Compat, GridSize, LayoutMode, MAX_SCAN_WORKERS, MotionMode, Page, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
     ui::{
-        button, edit_text, ghost_button, heading, icon, icon_button, popup_item, row, row_with, settings_card, switch, text_field,
+        button, edit_text, ghost_button, icon, icon_button, page_title, popup_item, row, row_with, switch, text_field,
     },
 };
 
 const FPS_CHOICES: [u32; 4] = [30, 60, 90, 144];
 
-/// Window width below which the two columns become one.
-const TWO_COLUMNS_FROM: f32 = 900.;
+/// Width of the list of sections on the left.
+const NAV_W: f32 = 190.;
+
+/// The sections of the page, in the order of the list.
+const SECTIONS: [&str; 6] = [
+    "Startup and window",
+    "Playback and display",
+    "Appearance",
+    "Library",
+    "Compatibility",
+    "Shortcuts",
+];
+
+/// A row of a section, with the words (in lower case) the settings search finds it by.
+type Row = (&'static str, Div);
 
 impl Shell {
     fn toggle(
@@ -225,102 +238,6 @@ impl Shell {
             .child(div().w(px(44.)).text_right().text_color(rgb(theme::muted())).child(format!("{}%", self.settings.volume)))
     }
 
-    /// A label with a small chevron; clicking it opens or closes the rows under it.
-    fn expander(&self, id: &'static str, label: &'static str, open: bool, toggle: fn(&mut Shell), cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
-            .id(id)
-            .keyboard()
-            .flex()
-            .items_center()
-            .gap_1()
-            .cursor_pointer()
-            .child(label)
-            .child(icon(if open { "chevron-up" } else { "chevron-down" }, 13., theme::muted()))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                toggle(this);
-                cx.notify();
-            }))
-    }
-
-    fn general_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let s = &self.settings;
-        let tray_works = s.tray_enabled && self.tray.is_some();
-        // The tray is created when the app starts, so a change of the switch waits for a restart.
-        let restart_needed = s.tray_enabled != self.tray.is_some();
-
-        let tray_label = div()
-            .flex()
-            .flex_col()
-            .child(self.expander("tray-expand", "Enable system tray", self.tray_expanded, |this| this.tray_expanded = !this.tray_expanded, cx))
-            .children(restart_needed.then(|| {
-                div().text_xs().text_color(rgb(theme::muted())).child("Takes effect the next time the app starts")
-            }));
-
-        let startup_select = self.setting_select(
-            "startup-select",
-            SettingMenu::Startup,
-            s.startup_mode.label().to_string(),
-            StartupMode::ALL.iter().map(|mode| mode.label().to_string()).collect(),
-            StartupMode::ALL.iter().position(|&mode| mode == s.startup_mode).unwrap_or(usize::MAX),
-            |s, i| s.startup_mode = StartupMode::ALL[i],
-            cx,
-        );
-        let startup_note = match s.startup_mode {
-            StartupMode::Nothing => "The desktop is left as it is.".to_string(),
-            StartupMode::Last => "Starts with what you applied last, on the same monitors.".to_string(),
-            StartupMode::Random => "Starts with a random installed wallpaper on every monitor.".to_string(),
-            StartupMode::Chosen => match self.startup_choice_name() {
-                Some(name) => format!("Starts with {name} on every monitor. Change it from Displays → Apply to displays."),
-                None => "Nothing chosen yet: open Displays, pick a wallpaper or playlist in \"Apply to displays\" and press \"Start with this at launch\".".to_string(),
-            },
-        };
-        let mut rows = vec![
-            row("On startup, play", startup_select),
-            div().text_xs().text_color(rgb(theme::muted())).child(startup_note),
-            self.toggle("Pause on fullscreen apps", s.pause_on_fullscreen, |s| &mut s.pause_on_fullscreen, cx),
-            self.toggle_then(
-                "Launch on startup",
-                s.launch_on_startup,
-                |s| &mut s.launch_on_startup,
-                |this| this.sync_autostart(),
-                cx,
-            ),
-            row_with(tray_label, self.switch_for("Enable system tray", s.tray_enabled, |s| &mut s.tray_enabled, false, None, cx)),
-        ];
-        let hidden_wallpapers = ghost_button("show-hidden", "eye", "Show").on_click(cx.listener(
-            |this, _: &ClickEvent, _, cx| {
-                this.show_hidden(true);
-                this.page = Page::Installed;
-                this.popup = None;
-                cx.notify();
-            },
-        ));
-        rows.push(row("Hidden wallpapers", div().child(hidden_wallpapers)));
-        if self.tray_expanded {
-            rows.push(Self::disabled(
-                self.toggle_then(
-                    "Minimize on startup",
-                    s.minimize_on_startup,
-                    |s| &mut s.minimize_on_startup,
-                    |this| this.sync_autostart(),
-                    cx,
-                ),
-                !s.tray_enabled,
-            ));
-        }
-        rows.push(self.assets_row(window, cx));
-        rows.push(Self::disabled(
-            self.toggle("Minimize on close", s.run_in_background, |s| &mut s.run_in_background, cx),
-            !tray_works,
-        ));
-        if self.tray.is_none() {
-            rows.push(div().text_xs().text_color(rgb(theme::muted())).child(
-                "No system tray in use (it needs a StatusNotifier host), so closing the window quits the app.",
-            ));
-        }
-        settings_card("settings", "General", "App behavior and startup", rows)
-    }
-
     /// The summary line of the compatibility card: counts by result, or the scan's progress.
     fn compat_summary(&self, cx: &mut Context<Self>) -> Div {
         let statuses: Vec<Compat> = self
@@ -380,133 +297,6 @@ impl Shell {
                         cx.notify();
                     })),
             )
-    }
-
-    fn compatibility_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let s = &self.settings;
-        let action = if self.scan.is_some() {
-            div().child(ghost_button("stop-scan", "square", "Stop").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.stop_scan();
-                cx.notify();
-            })))
-        } else {
-            div()
-                .flex()
-                .gap_2()
-                .child(ghost_button("scan-new", "scan", "Scan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.start_scan(false);
-                    cx.notify();
-                })))
-                .child(ghost_button("rescan-all", "refresh", "Rescan all").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.start_scan(true);
-                    cx.notify();
-                })))
-        };
-        let scan = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child("Scan all wallpapers")
-                            .child(div().text_xs().text_color(rgb(theme::muted())).child("Test each wallpaper for compatibility issues")),
-                    )
-                    .child(action),
-            )
-            .child(self.compat_summary(cx));
-
-        let window_label = self.expander(
-            "window-expand",
-            "Run in window mode",
-            self.window_expanded,
-            |this| this.window_expanded = !this.window_expanded,
-            cx,
-        );
-        let scan_label = div().flex().flex_col().child(self.expander(
-            "scan-expand",
-            "Scan options",
-            self.scan_expanded,
-            |this| this.scan_expanded = !this.scan_expanded,
-            cx,
-        ));
-        let mut rows = vec![scan, scan_label];
-        if self.scan_expanded {
-            let workers = s.scan_workers;
-            let step = |id: &'static str, icon_name: &'static str, delta: isize, cx: &mut Context<Self>| {
-                icon_button(id, icon_name).border_1().border_color(rgb(theme::line())).rounded_lg().on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.settings.scan_workers =
-                            this.settings.scan_workers.saturating_add_signed(delta).clamp(1, MAX_SCAN_WORKERS);
-                        this.save_settings();
-                        cx.notify();
-                    },
-                ))
-            };
-            rows.push(row_with(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child("Parallel tests")
-                    .child(div().text_xs().text_color(rgb(theme::muted())).child("Wallpapers tested at once (the next scan uses it). More is faster but heavier.")),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(step("workers-less", "minus", -1, cx))
-                    .child(div().w(px(24.)).flex().justify_center().child(workers.to_string()))
-                    .child(step("workers-more", "plus", 1, cx)),
-            ));
-            rows.push(self.toggle("Only test new or changed wallpapers", s.scan_only_new, |s| &mut s.scan_only_new, cx));
-            rows.push(div().text_xs().text_color(rgb(theme::muted())).child(
-                "Results are saved, so \"Scan\" skips what was tested after its last change. \"Rescan all\" overrides \
-                 that and tests everything again. Results you set by hand are never replaced.",
-            ));
-        }
-        rows.push(row_with(window_label, self.switch_for("Run in window mode", s.window_mode, |s| &mut s.window_mode, false, None, cx)));
-        if self.window_expanded {
-            let field = text_field("window-size", &self.window_size_focus, &self.window_size_draft, "1920x1080", 110., window)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "enter" {
-                        this.commit_window_size();
-                    } else {
-                        edit_text(&mut this.window_size_draft, event, 11);
-                    }
-                    cx.notify();
-                }));
-            let save = div()
-                .id("window-size-save")
-                .keyboard()
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(theme::line()))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::raised())))
-                .child(icon("check", 15., theme::muted()))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.commit_window_size();
-                    cx.notify();
-                }));
-            rows.push(Self::disabled(
-                row_with(
-                    div().child("Window size").child(div().text_xs().text_color(rgb(theme::muted())).child("Optional, like 1920x1080")),
-                    div().flex().items_center().gap_2().child(field).child(save),
-                ),
-                !s.window_mode,
-            ));
-        }
-        settings_card("shield-check", "Compatibility", "Test wallpapers for Linux compatibility", rows)
     }
 
     /// "Assets folder": where Wallpaper Engine's `assets` are, when the renderer cannot find them.
@@ -599,27 +389,79 @@ impl Shell {
         }
     }
 
-    fn audio_card(&self, cx: &mut Context<Self>) -> Div {
+    fn startup_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let s = &self.settings;
-        settings_card(
-            "volume-2",
-            "Audio",
-            "Volume and audio processing",
-            vec![
-                row("Volume", self.volume_control(cx)),
-                self.live_toggle("Mute audio", s.mute_audio, |s| &mut s.mute_audio, cx),
-                self.live_toggle(
-                    "Don't mute when other apps play audio",
-                    s.keep_playing_with_other_audio,
-                    |s| &mut s.keep_playing_with_other_audio,
-                    cx,
+        let tray_works = s.tray_enabled && self.tray.is_some();
+        // The tray is created when the app starts, so a change of the switch waits for a restart.
+        let restart_needed = s.tray_enabled != self.tray.is_some();
+
+        let startup_select = self.setting_select(
+            "startup-select",
+            SettingMenu::Startup,
+            s.startup_mode.label().to_string(),
+            StartupMode::ALL.iter().map(|mode| mode.label().to_string()).collect(),
+            StartupMode::ALL.iter().position(|&mode| mode == s.startup_mode).unwrap_or(usize::MAX),
+            |s, i| s.startup_mode = StartupMode::ALL[i],
+            cx,
+        );
+        let startup_note = match s.startup_mode {
+            StartupMode::Nothing => "The desktop is left as it is.".to_string(),
+            StartupMode::Last => "Starts with what you applied last, on the same monitors.".to_string(),
+            StartupMode::Random => "Starts with a random installed wallpaper on every monitor.".to_string(),
+            StartupMode::Chosen => match self.startup_choice_name() {
+                Some(name) => format!("Starts with {name} on every monitor. Change it from Displays → Apply to displays."),
+                None => "Nothing chosen yet: open Displays, pick an item in \"Apply to displays\" and press \"Start with this at launch\".".to_string(),
+            },
+        };
+        let tray_label = div().flex().flex_col().child("Enable system tray").children(restart_needed.then(|| {
+            div().text_xs().text_color(rgb(theme::muted())).child("Takes effect the next time the app starts")
+        }));
+        let mut rows = vec![
+            (
+                "on startup, play wallpaper playlist launch",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(row("On startup, play", startup_select))
+                    .child(div().text_xs().text_color(rgb(theme::muted())).child(startup_note)),
+            ),
+            (
+                "launch on startup autostart login",
+                self.toggle_then("Launch on startup", s.launch_on_startup, |s| &mut s.launch_on_startup, |this| this.sync_autostart(), cx),
+            ),
+            (
+                "enable system tray icon",
+                row_with(tray_label, self.switch_for("Enable system tray", s.tray_enabled, |s| &mut s.tray_enabled, false, None, cx)),
+            ),
+            (
+                "minimize on startup tray",
+                Self::disabled(
+                    self.toggle_then("Minimize on startup", s.minimize_on_startup, |s| &mut s.minimize_on_startup, |this| this.sync_autostart(), cx),
+                    !s.tray_enabled,
                 ),
-                self.live_toggle("Audio reactive effects", s.audio_reactive, |s| &mut s.audio_reactive, cx),
-            ],
-        )
+            ),
+            (
+                "minimize on close background tray",
+                Self::disabled(self.toggle("Minimize on close", s.run_in_background, |s| &mut s.run_in_background, cx), !tray_works),
+            ),
+            (
+                "pause on fullscreen apps games",
+                self.toggle("Pause on fullscreen apps", s.pause_on_fullscreen, |s| &mut s.pause_on_fullscreen, cx),
+            ),
+        ];
+        if self.tray.is_none() {
+            rows.push((
+                "system tray",
+                div().text_xs().text_color(rgb(theme::muted())).child(
+                    "No system tray in use (it needs a StatusNotifier host), so closing the window quits the app.",
+                ),
+            ));
+        }
+        rows
     }
 
-    fn display_card(&self, cx: &mut Context<Self>) -> Div {
+    fn playback_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let s = &self.settings;
         let fps = self.setting_select(
             "fps-select",
@@ -639,21 +481,23 @@ impl Shell {
             |s, i| s.scaling = Scaling::ALL[i],
             cx,
         );
-        settings_card(
-            "monitor",
-            "Display",
-            "Default display behavior",
-            vec![
-                row("Maximum FPS", fps),
-                row("Default scaling", scaling),
-                self.toggle("Disable mouse interaction", s.disable_mouse, |s| &mut s.disable_mouse, cx),
-                self.toggle("Disable parallax effect", s.disable_parallax, |s| &mut s.disable_parallax, cx),
-                self.toggle("Disable particle effects", s.disable_particles, |s| &mut s.disable_particles, cx),
-            ],
-        )
+        vec![
+            ("maximum fps frame rate", row("Maximum FPS", fps)),
+            ("default scaling fill fit stretch", row("Default scaling", scaling)),
+            ("volume audio sound", row("Volume", self.volume_control(cx))),
+            ("mute audio sound", self.live_toggle("Mute audio", s.mute_audio, |s| &mut s.mute_audio, cx)),
+            (
+                "don't mute when other apps play audio sound",
+                self.live_toggle("Don't mute when other apps play audio", s.keep_playing_with_other_audio, |s| &mut s.keep_playing_with_other_audio, cx),
+            ),
+            ("audio reactive effects sound", self.live_toggle("Audio reactive effects", s.audio_reactive, |s| &mut s.audio_reactive, cx)),
+            ("disable mouse interaction", self.toggle("Disable mouse interaction", s.disable_mouse, |s| &mut s.disable_mouse, cx)),
+            ("disable parallax effect", self.toggle("Disable parallax effect", s.disable_parallax, |s| &mut s.disable_parallax, cx)),
+            ("disable particle effects", self.toggle("Disable particle effects", s.disable_particles, |s| &mut s.disable_particles, cx)),
+        ]
     }
 
-    fn appearance_card(&self, cx: &mut Context<Self>) -> Div {
+    fn appearance_rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let s = &self.settings;
         let theme_select = self.setting_select(
             "theme-select",
@@ -664,11 +508,11 @@ impl Shell {
             |s, i| s.theme = ThemeMode::ALL[i],
             cx,
         );
-        settings_card(
-            "palette",
-            "Appearance",
-            "Theme and visual preferences",
-            vec![
+        vec![
+            ("theme light or dark system colors", row("Light or dark", theme_select)),
+            ("theme file colors sizes custom", self.theme_file_row(cx)),
+            (
+                "layout sidebar icon rail top tabs",
                 self.segmented(
                     "layout",
                     "Layout",
@@ -678,7 +522,15 @@ impl Shell {
                     |s, i| s.layout = LayoutMode::ALL[i],
                     cx,
                 ),
-                row("Theme", theme_select),
+            ),
+            ("grid size cards", row("Grid size", self.grid_size_choice(cx))),
+            ("show compatibility dot", self.toggle("Show compatibility dot", s.show_compat_dot, |s| &mut s.show_compat_dot, cx)),
+            ("animate gif previews", self.toggle("Animate GIF previews", s.animate_previews, |s| &mut s.animate_previews, cx)),
+            ("notify playlist wallpaper titles notification", self.toggle("Notify playlist wallpaper titles", s.notify_playlist, |s| &mut s.notify_playlist, cx)),
+            ("show status bar", self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx)),
+            ("background gradient", self.toggle("Background gradient", s.background_gradient, |s| &mut s.background_gradient, cx)),
+            (
+                "animations motion reduced off",
                 self.segmented(
                     "motion",
                     "Animations",
@@ -688,68 +540,267 @@ impl Shell {
                     |s, i| s.motion = MotionMode::ALL[i],
                     cx,
                 ),
-                self.toggle("Show compatibility dot", s.show_compat_dot, |s| &mut s.show_compat_dot, cx),
-                self.toggle("Animate GIF previews", s.animate_previews, |s| &mut s.animate_previews, cx),
-                row("Grid size", self.grid_size_choice(cx)),
-                self.toggle("Notify playlist wallpaper titles", s.notify_playlist, |s| &mut s.notify_playlist, cx),
-                self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx),
-                self.toggle("Background gradient", s.background_gradient, |s| &mut s.background_gradient, cx),
-            ],
-        )
+            ),
+        ]
+    }
+
+    fn library_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Row> {
+        let show = ghost_button("show-hidden", "eye", "Show").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.show_hidden(true);
+            this.page = Page::Installed;
+            this.popup = None;
+            cx.notify();
+        }));
+        vec![
+            ("hidden wallpapers show", row("Hidden wallpapers", div().child(show))),
+            ("assets folder steam wallpaper engine path", self.assets_row(window, cx)),
+        ]
+    }
+
+    fn compatibility_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Row> {
+        let s = &self.settings;
+        let action = if self.scan.is_some() {
+            div().child(ghost_button("stop-scan", "square", "Stop scan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.stop_scan();
+                cx.notify();
+            })))
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_end()
+                .gap_2()
+                .child(ghost_button("scan-new", "scan", "Scan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.start_scan(false);
+                    cx.notify();
+                })))
+                .child(ghost_button("rescan-all", "refresh", "Rescan all").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.start_scan(true);
+                    cx.notify();
+                })))
+        };
+        let scan = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child("Scan all wallpapers")
+                            .child(div().text_xs().text_color(rgb(theme::muted())).child("Test each wallpaper for compatibility issues")),
+                    )
+                    .child(action),
+            )
+            .child(self.compat_summary(cx));
+
+        let workers = s.scan_workers;
+        let step = |id: &'static str, icon_name: &'static str, delta: isize, cx: &mut Context<Self>| {
+            icon_button(id, icon_name).border_1().border_color(rgb(theme::line())).rounded_lg().on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.settings.scan_workers = this.settings.scan_workers.saturating_add_signed(delta).clamp(1, MAX_SCAN_WORKERS);
+                    this.save_settings();
+                    cx.notify();
+                },
+            ))
+        };
+        let parallel = row_with(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child("Parallel tests")
+                .child(div().text_xs().text_color(rgb(theme::muted())).child("Wallpapers tested at once (the next scan uses it). More is faster but heavier.")),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(step("workers-less", "minus", -1, cx))
+                .child(div().w(px(24.)).flex().justify_center().child(workers.to_string()))
+                .child(step("workers-more", "plus", 1, cx)),
+        );
+        let only_new = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.toggle("Only test new or changed wallpapers", s.scan_only_new, |s| &mut s.scan_only_new, cx))
+            .child(div().text_xs().text_color(rgb(theme::muted())).child(
+                "Results are saved, so \"Scan\" skips what was tested after its last change. \"Rescan all\" tests \
+                 everything again. Results you set by hand are never replaced.",
+            ));
+
+        let field = text_field("window-size", &self.window_size_focus, &self.window_size_draft, "1920x1080", 110., window)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter" {
+                    this.commit_window_size();
+                } else {
+                    edit_text(&mut this.window_size_draft, event, 11);
+                }
+                cx.notify();
+            }));
+        let save = icon_button("window-size-save", "check").border_1().border_color(rgb(theme::line())).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.commit_window_size();
+                cx.notify();
+            },
+        ));
+        let size = Self::disabled(
+            row_with(
+                div().child("Window size").child(div().text_xs().text_color(rgb(theme::muted())).child("Optional, like 1920x1080")),
+                div().flex().items_center().gap_2().child(field).child(save),
+            ),
+            !s.window_mode,
+        );
+        vec![
+            ("scan all wallpapers rescan compatibility test logs", scan),
+            ("parallel tests scan workers", parallel),
+            ("only test new or changed wallpapers scan", only_new),
+            ("run in window mode", self.toggle("Run in window mode", s.window_mode, |s| &mut s.window_mode, cx)),
+            ("window size", size),
+        ]
+    }
+
+    fn shortcut_rows() -> Vec<Row> {
+        [
+            ("Switch page", "Ctrl+1 to Ctrl+5"),
+            ("Search Installed", "Ctrl+F"),
+            ("Next / previous control", "Tab / Shift+Tab"),
+            ("Press control", "Enter or Space"),
+            ("Move in grids", "Arrows, Home, End"),
+            ("Scroll panel", "PageUp / PageDown"),
+            ("Close", "Esc"),
+        ]
+        .into_iter()
+        .map(|(what, keys)| {
+            let keys = div().px_2().py_0p5().rounded_md().text_xs().bg(rgb(theme::raised())).child(keys);
+            ("shortcuts keyboard keys", row(what, keys))
+        })
+        .collect()
+    }
+
+    fn section_rows(&self, section: usize, window: &Window, cx: &mut Context<Self>) -> Vec<Row> {
+        match section {
+            0 => self.startup_rows(cx),
+            1 => self.playback_rows(cx),
+            2 => self.appearance_rows(cx),
+            3 => self.library_rows(window, cx),
+            4 => self.compatibility_rows(window, cx),
+            _ => Self::shortcut_rows(),
+        }
+    }
+
+    /// The card of one section.
+    fn section_card(title: &'static str, rows: Vec<Row>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .rounded_xl()
+            .bg(rgb(theme::card()))
+            .border_1()
+            .border_color(rgb(theme::line()))
+            .child(div().px_4().py_3().text_base().font_weight(FontWeight::BOLD).child(title))
+            .children(rows.into_iter().map(|(_, row)| {
+                row.px_4().py_2().min_h(px(44.)).border_t_1().border_color(rgb(theme::line()))
+            }))
     }
 
     pub(crate) fn settings_page(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let wide = f32::from(window.viewport_size().width) >= TWO_COLUMNS_FROM + theme::nav_width();
-        let column = || div().flex_1().min_w_0().flex().flex_col().gap_4();
-
+        let query = self.settings_query.trim().to_lowercase();
+        let search = text_field("settings-search", &self.settings_focus, &self.settings_query, "Search settings", 260., window)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if edit_text(&mut this.settings_query, event, 40) {
+                    this.popup = None;
+                    cx.notify();
+                }
+            }));
+        let reset = ghost_button("reset-settings", "rotate-ccw", "Reset to defaults").on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.reset_settings();
+                cx.notify();
+            },
+        ));
         let header = div()
             .flex()
-            .items_start()
-            .justify_between()
-            .gap_3()
-            .child(div().flex_1().min_w_0().child(heading(
-                "Settings",
-                "Configure global application preferences. Saved automatically; audio changes apply right away, \
-                 other renderer options the next time you press Apply.",
-            )))
-            .child(ghost_button("reset-settings", "rotate-ccw", "Reset to Defaults").on_click(cx.listener(
-                |this, _: &ClickEvent, _, cx| {
-                    this.reset_settings();
-                    cx.notify();
-                },
-            )));
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().child(page_title("Settings")))
+            .child(search)
+            .child(reset);
 
-        let columns = if wide {
+        let nav = div().w(px(NAV_W)).flex_none().flex().flex_col().gap_1().children(SECTIONS.iter().enumerate().map(|(i, &label)| {
+            // While searching, every section is listed, so none is marked.
+            let on = query.is_empty() && self.settings_section == i;
             div()
+                .id(("settings-section", i))
+                .keyboard()
+                .h(px(36.))
+                .px_3()
                 .flex()
-                .items_start()
-                .gap_4()
-                .child(column().child(self.general_card(window, cx)).child(self.compatibility_card(window, cx)).child(self.audio_card(cx)))
-                .child(column().child(self.display_card(cx)).child(self.appearance_card(cx)))
-        } else {
-            column()
-                .child(self.general_card(window, cx))
-                .child(self.compatibility_card(window, cx))
-                .child(self.audio_card(cx))
-                .child(self.display_card(cx))
-                
-                .child(self.appearance_card(cx))
-        };
+                .items_center()
+                .rounded_lg()
+                .cursor_pointer()
+                .when(on, |item| item.bg(rgb(theme::accent_soft())).text_color(rgb(theme::accent())))
+                .hover(|style| style.bg(rgb(theme::raised())))
+                .child(label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.settings_section = i;
+                    this.settings_query.clear();
+                    this.popup = None;
+                    this.settings_scroll.set_offset(gpui::point(px(0.), px(0.)));
+                    cx.notify();
+                }))
+        }));
 
-        div()
-            .id("settings")
-            .size_full()
+        let cards: Vec<Div> = if query.is_empty() {
+            let section = self.settings_section.min(SECTIONS.len() - 1);
+            vec![Self::section_card(SECTIONS[section], self.section_rows(section, window, cx))]
+        } else {
+            (0..SECTIONS.len())
+                .filter_map(|section| {
+                    let mut rows = self.section_rows(section, window, cx);
+                    rows.retain(|(words, _)| words.contains(&query));
+                    (!rows.is_empty()).then(|| Self::section_card(SECTIONS[section], rows))
+                })
+                .collect()
+        };
+        let none = cards.is_empty().then(|| div().text_color(rgb(theme::muted())).child("No setting matches."));
+        let note = div().flex_none().text_xs().text_color(rgb(theme::muted())).child(
+            "Saved automatically in ~/.config/lwe-gpui/settings.json. Audio changes apply right away, other renderer \
+             options the next time you press Apply. steam_user (for steamcmd downloads) is edited in the file.",
+        );
+        let content = div()
+            .id("settings-content")
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll)
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
+            .children(none)
+            .children(cards)
+            .child(note);
+
+        div()
+            .id("settings")
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
             .p(px(theme::PAGE_PAD))
             .child(header)
-            .child(columns)
-            .child(div().text_color(rgb(theme::muted())).child(
-                "Saved in ~/.config/lwe-gpui/settings.json. steam_user (for \
-                 steamcmd downloads) is edited there.",
-            ))
+            .child(div().flex_1().min_h_0().flex().gap(px(theme::GAP)).child(nav).child(content))
     }
 }

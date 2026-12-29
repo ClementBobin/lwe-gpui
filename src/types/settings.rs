@@ -134,6 +134,8 @@ pub struct Settings {
     pub apply_mode: String,
     pub theme: ThemeMode,
     pub layout: LayoutMode,
+    /// Name of the theme file in use (without ".json"); empty for the built-in look.
+    pub theme_file: String,
     pub motion: MotionMode,
     pub grid_size: GridSize,
     /// Scaling chosen for one monitor (by name); monitors not listed use `scaling`.
@@ -184,6 +186,7 @@ impl Default for Settings {
             apply_mode: String::new(),
             theme: ThemeMode::System,
             layout: LayoutMode::default(),
+            theme_file: String::new(),
             motion: MotionMode::default(),
             grid_size: GridSize::Medium,
             monitor_scaling: HashMap::new(),

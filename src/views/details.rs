@@ -212,7 +212,7 @@ impl Shell {
 
     /// Info, Settings and Properties, with a line that slides under the open one.
     fn details_tabs(&self, cx: &mut Context<Self>) -> Div {
-        let width = (theme::DETAILS_WIDTH - 33.) / 3.;
+        let width = (theme::details_width() - 33.) / 3.;
         let at = |tab: DetailsTab| DetailsTab::ALL.iter().position(|&t| t == tab).unwrap_or(0) as f32 * width;
         let line = div().absolute().bottom_0().w(px(width)).h(px(2.)).bg(rgb(theme::accent()));
         div()
@@ -260,7 +260,7 @@ impl Shell {
     /// The docked panel when no wallpaper is picked.
     pub(crate) fn no_details(&self) -> Div {
         div()
-            .w(px(theme::DETAILS_WIDTH))
+            .w(px(theme::details_width()))
             .flex_none()
             .h_full()
             .flex()
@@ -635,7 +635,7 @@ impl Shell {
             Kind::Color { alpha, .. } => Some(alpha),
             _ => None,
         };
-        let width = theme::DETAILS_WIDTH - 56.;
+        let width = theme::details_width() - 56.;
         text_field("property-input", &self.property_focus, &self.property_draft, placeholder, width, window)
             .overflow_hidden()
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {

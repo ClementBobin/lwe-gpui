@@ -3,6 +3,7 @@
 pub mod autostart;
 pub mod displays;
 pub mod meta;
+pub mod themes;
 pub mod motion;
 pub mod scan;
 pub mod steam;

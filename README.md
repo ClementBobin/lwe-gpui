@@ -203,3 +203,17 @@ Settings, Appearance:
   `enable-animations` setting and KDE's animation speed, read when the app starts.
 
 **Uninstall** unsubscribes a subscribed Workshop item (Steam must be running) and deletes its files.
+
+## Theme files
+
+Put JSON files in `~/.config/lwe-gpui/themes/` and pick one under Settings, Appearance, Theme file
+("Add Nord example" writes one to start from, also in `src/themes/nord.json`). Every part is optional:
+
+- `colors` (dark theme) and `light` (light theme): `background`, `card`, `raised`, `line`, `text`,
+  `muted`, `accent`, `accent_hover`, `accent_text`, `accent_soft`, `green`, `amber`, `red`,
+  `red_border`, `red_bg`, `red_bg_hover`, `red_text`, `glow`, as `"#rrggbb"`.
+- `sizes`: `sidebar_width` (170 to 300), `rail_width` (56 to 96), `details_width` (320 to 480).
+- `animation`: `duration_ms` (up to 600), `card_rise_px` (up to 32), `hover_lift_px` (up to 4), `equalizer`.
+
+A theme does not change the layout, and "Animations" still decides whether anything moves.
+Press Reload after editing a file.

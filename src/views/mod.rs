@@ -15,4 +15,5 @@ mod playlists;
 mod settings;
 mod navigation;
 mod status_bar;
+mod themes;
 mod workshop;

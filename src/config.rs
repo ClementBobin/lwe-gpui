@@ -13,7 +13,7 @@ fn app_dir(variable: &str, fallback: &str) -> PathBuf {
         .join("lwe-gpui")
 }
 
-fn path(file: &str) -> PathBuf {
+pub fn path(file: &str) -> PathBuf {
     app_dir("XDG_CONFIG_HOME", ".config").join(file)
 }
 

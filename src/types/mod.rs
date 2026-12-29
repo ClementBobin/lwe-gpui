@@ -5,6 +5,7 @@ mod audio;
 mod command;
 mod compat;
 mod conditions;
+mod custom_theme;
 mod overrides;
 mod display;
 mod filter;
@@ -25,6 +26,7 @@ pub use command::Command;
 pub use compat::{Compat, CompatRecord, MAX_SCAN_WORKERS, classify as classify_compat, clean_run_passed, needs_test};
 pub use overrides::WallpaperOverride;
 pub use display::Display;
+pub use custom_theme::{Colors as ThemeColors, CustomTheme, Hex as ThemeHex};
 pub use filter::{
     AgeRating, FilterGroup, Filters, KINDS, LibrarySort, WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, is_category_tag, kind_label,
     normalize,

@@ -1,5 +1,5 @@
-//! The playlist editor page: header, settings card (`playlist_options`), the chosen
-//! wallpapers as chips, and the picker.
+//! The playlist editor page: name and Save on top, then the picker with the chosen
+//! wallpapers under it, and the options panel (`playlist_options`) on the right.
 
 use crate::ui::keyboard::{Keyboard as _, grid_move};
 use gpui::{
@@ -11,13 +11,16 @@ use crate::{
     app::Shell,
     theme,
     types::{Compat, LibrarySort},
-    ui::{artwork, button, edit_text, heading, icon, icon_button, primary_button, search_field},
+    ui::{artwork, edit_text, ghost_button, icon, icon_button, primary_button, search_field, text_field, tooltip},
+    views::playlist_options::PANEL_W,
 };
 
 /// Smallest card of the picker; the grid adds columns while that many fit.
-const MIN_CELL: f32 = 200.;
-/// Height of the chip area before it scrolls (three rows).
-const CHIPS_HEIGHT: f32 = 112.;
+const MIN_CELL: f32 = 120.;
+/// Height of the chip area before it scrolls (two rows).
+const CHIPS_HEIGHT: f32 = 68.;
+/// Longest playlist name.
+const NAME_MAX: usize = 40;
 
 impl Shell {
     /// A wallpaper tile in the picker. Clicking adds it to or removes it from the draft.
@@ -39,9 +42,9 @@ impl Shell {
             .overflow_hidden()
             .border_2()
             .border_color(if cursor {
-                rgb(theme::accent()).into()
-            } else if selected {
                 rgb(theme::fg()).into()
+            } else if selected {
+                rgb(theme::accent()).into()
             } else {
                 hsla(0., 0., 0., 0.)
             })
@@ -53,10 +56,11 @@ impl Shell {
                     .bottom_0()
                     .left_0()
                     .w_full()
-                    .pl_3()
-                    .pr(px(if selected { 40. } else { 12. }))
-                    .pt_8()
-                    .pb_2()
+                    .pl_2()
+                    .pr(px(if selected { 34. } else { 8. }))
+                    .pt_6()
+                    .pb_1()
+                    .text_xs()
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(hsla(0., 0., 0., 0.), 0.),
@@ -77,8 +81,8 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(rgb(0xffffff))
-                    .child(icon("check", 14., 0x000000))
+                    .bg(rgb(theme::accent()))
+                    .child(icon("check", 14., theme::accent_fg()))
             }))
             .children(compat.map(|status| {
                 div().absolute().top_2().right_2().size(px(9.)).rounded_full().bg(rgb(status.color()))
@@ -119,8 +123,8 @@ impl Shell {
                 .gap_1()
                 .pl_3()
                 .pr_1()
-                .h(px(32.))
-                .rounded_lg()
+                .h(px(30.))
+                .rounded_full()
                 .bg(rgb(theme::raised()))
                 .border_1()
                 .border_color(rgb(theme::line()))
@@ -155,7 +159,6 @@ impl Shell {
 
     pub(crate) fn playlist_editor(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let Some(draft) = self.draft.as_ref() else { return div().id("playlist-editor") };
-        let title = if draft.index.is_some() { "Edit Playlist" } else { "New Playlist" };
 
         // Hidden wallpapers are only offered when the playlist already has them.
         let offered: Vec<usize> = (0..self.library.len())
@@ -167,8 +170,9 @@ impl Shell {
         let shown = self.arrange(offered, &draft.filters, &draft.query, draft.sort, draft.sort_desc);
         let count = shown.len();
 
+        let page = f32::from(window.viewport_size().width) - theme::nav_width() - 2. * theme::PAGE_PAD;
         // 2 px spare, so rounding never clips the last card.
-        let width = f32::from(window.viewport_size().width) - theme::nav_width() - 2. * theme::PAGE_PAD - 2.;
+        let width = page - PANEL_W - theme::GAP - 2.;
         let columns = (((width + theme::GAP) / (MIN_CELL + theme::GAP)) as usize).max(1);
         let side = ((width - (columns - 1) as f32 * theme::GAP) / columns as f32).max(80.);
         let rows = count.div_ceil(columns);
@@ -178,37 +182,51 @@ impl Shell {
             this.popup = None;
             cx.notify();
         };
+        // What Back, Cancel, Save and the gaps between them take from the row.
+        let name_width = (page - 390.).max(160.);
+        let name = text_field("playlist-name", &self.name_focus, &draft.playlist.name, "Playlist name", name_width, window)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                this.edit_draft(
+                    |draft| {
+                        edit_text(&mut draft.playlist.name, event, NAME_MAX);
+                    },
+                    cx,
+                );
+            }));
         let header = div()
             .flex()
             .flex_none()
-            .justify_between()
             .items_center()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(icon_button("playlist-back", "arrow-left").on_click(cx.listener(cancel)))
-                    .child(heading(title, "Select wallpapers to add to your playlist")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(button("cancel-playlist", "Cancel", false).on_click(cx.listener(cancel)))
-                    .child(primary_button("save-playlist", Some("check"), "Save Playlist").on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            this.popup = None;
-                            this.save_draft();
-                            cx.notify();
-                        },
-                    ))),
-            );
-
+            .gap_2()
+            .child(ghost_button("playlist-back", "arrow-left", "Back").on_click(cx.listener(cancel)))
+            .child(name)
+            .child(div().flex_1())
+            .child(ghost_button("cancel-playlist", "x", "Cancel").on_click(cx.listener(cancel)))
+            .child(primary_button("save-playlist", Some("check"), "Save playlist").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.popup = None;
+                    this.save_draft();
+                    cx.notify();
+                },
+            )));
         // Adds every wallpaper in view, or removes them when all are in already.
         let shown_keys: Vec<String> = shown.iter().map(|&i| self.library[i].key()).collect();
         let all_picked = !shown_keys.is_empty() && shown_keys.iter().all(|key| draft.playlist.keys.contains(key));
-        let select_all = icon_button("pick-all", if all_picked { "square-check" } else { "square" }).on_click(cx.listener(
+        // A narrow window has room for the icons only.
+        let narrow = width < 700.;
+        let tool = |id: &'static str, glyph: &'static str, label: &'static str| {
+            if narrow {
+                icon_button(id, glyph).border_1().border_color(rgb(theme::line())).tooltip(tooltip(label))
+            } else {
+                ghost_button(id, glyph, label)
+            }
+        };
+        let select_all = tool(
+            "pick-all",
+            if all_picked { "square-check" } else { "square" },
+            if all_picked { "Select none" } else { "Select all" },
+        )
+        .on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {
                 this.edit_draft(
                     |draft| {
@@ -224,7 +242,7 @@ impl Shell {
                 );
             },
         ));
-        let search = search_field("playlist-search", &self.search_focus, &draft.query, "Search wallpapers...", 360., window)
+        let search = search_field("playlist-search", &self.search_focus, &draft.query, "Search", (width - if narrow { 320. } else { 500. }).clamp(120., 360.), window)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 this.edit_draft(
                     |draft| {
@@ -254,10 +272,13 @@ impl Shell {
             cx,
         );
 
+        let direction = tool("pick-direction", "arrow-up-down", if draft.sort_desc { "Descending" } else { "Ascending" })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.edit_draft(|draft| draft.sort_desc = !draft.sort_desc, cx)));
+
         let keys_shown = shown.clone();
         let grid = div()
             .flex_1()
-            .min_h(px(220.))
+            .min_h(px(120.))
             .flex()
             .flex_col()
             .track_focus(&self.pick_focus)
@@ -301,21 +322,48 @@ impl Shell {
                 .flex_1(),
             );
 
-        // The page scrolls when the window is too low for everything.
+        let selected = format!("Selected, in order ({})", draft.playlist.keys.len());
+        let picker = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .child(search)
+                    .child(filter)
+                    .child(sort)
+                    .child(direction)
+                    .child(select_all),
+            )
+            .child(grid)
+            .child(div().flex_none().text_xs().text_color(rgb(theme::muted())).child(selected))
+            .child(self.chips(&draft.playlist.keys, cx));
+
         div()
             .id("playlist-editor")
             .size_full()
-            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_3()
-            .px(px(theme::PAGE_PAD))
-            .pt(px(theme::PAGE_PAD))
+            .p(px(theme::PAGE_PAD))
             .child(header)
             .children(draft.error.map(|error| div().text_color(rgb(theme::red_text())).child(error)))
-            .child(self.playlist_options(draft, window, cx))
-            .child(self.chips(&draft.playlist.keys, cx))
-            .child(div().flex().flex_none().items_center().gap_2().child(select_all).child(search).child(filter).child(sort))
-            .child(grid)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(px(theme::GAP))
+                    .child(picker)
+                    .child(self.playlist_options(draft, window, cx)),
+            )
     }
 }

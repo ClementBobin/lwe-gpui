@@ -1,0 +1,18 @@
+{
+  "colors": {
+    "background": "#2e3440",
+    "card": "#3b4252",
+    "raised": "#434c5e",
+    "line": "#4c566a",
+    "text": "#eceff4",
+    "muted": "#aeb8ca",
+    "accent": "#88c0d0",
+    "accent_text": "#2e3440",
+    "green": "#a3be8c",
+    "amber": "#ebcb8b",
+    "red": "#bf616a",
+    "red_text": "#e5959d"
+  },
+  "sizes": { "sidebar_width": 208, "rail_width": 68, "details_width": 344 },
+  "animation": { "duration_ms": 200, "card_rise_px": 8, "hover_lift_px": 3, "equalizer": true }
+}

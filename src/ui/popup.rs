@@ -1,5 +1,5 @@
 use crate::ui::keyboard::Keyboard as _;
-use gpui::{AnyView, App, Context, Div, ElementId, Render, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{AnyView, App, Context, Div, ElementId, FocusHandle, Render, SharedString, Stateful, Window, div, prelude::*, px, rgb};
 
 use crate::{theme, ui::icon};
 
@@ -31,6 +31,30 @@ pub fn popup_item(id: impl Into<ElementId>, selected: bool, content: Div) -> Sta
         .hover(|style| style.bg(rgb(theme::raised())))
         .child(content)
         .children(selected.then(|| icon("check", 13., theme::fg())))
+}
+
+/// The box of a drop-down, under the button that opens it. Put it in a `relative` parent,
+/// inside `deferred`, and add the lines.
+pub fn menu_panel(id: &'static str, focus: &FocusHandle, width: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .track_focus(focus)
+        .tab_group()
+        .absolute()
+        .top_10()
+        .right_0()
+        .w(px(width))
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .occlude()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_1()
+        .rounded_lg()
+        .bg(rgb(theme::card()))
+        .border_1()
+        .border_color(rgb(theme::line()))
 }
 
 /// A small colored dot, like the compatibility dot.

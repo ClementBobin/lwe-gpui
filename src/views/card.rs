@@ -67,7 +67,7 @@ pub fn panel(
         .track_focus(focus)
         .tab_group()
         .relative()
-        .w(px(theme::DETAILS_WIDTH))
+        .w(px(theme::details_width()))
         .flex_none()
         .flex()
         .flex_col()

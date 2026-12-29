@@ -17,7 +17,7 @@ fn base(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 /// An outlined button. `on` gives it the accent tint (selected option). Add `.on_click` to use it.
-pub fn button(id: impl Into<ElementId>, label: &'static str, on: bool) -> Stateful<Div> {
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     base(id)
         .px_3()
         .border_1()
@@ -25,7 +25,7 @@ pub fn button(id: impl Into<ElementId>, label: &'static str, on: bool) -> Statef
         .text_color(rgb(if on { theme::accent() } else { theme::fg() }))
         .bg(rgb(if on { theme::accent_soft() } else { theme::card() }))
         .hover(|style| style.bg(rgb(theme::raised())))
-        .child(label)
+        .child(label.into())
 }
 
 /// The filled blue main action, with an optional icon.
@@ -61,6 +61,23 @@ pub fn danger_button(
         .hover(|style| style.bg(rgb(theme::red_bg_hover())))
         .children(icon_name.map(|name| icon(name, 15., theme::red())))
         .child(label)
+}
+
+/// An outlined button with an icon and a label in `color`.
+pub fn tinted_button(
+    id: impl Into<ElementId>,
+    icon_name: &'static str,
+    label: impl Into<SharedString>,
+    color: u32,
+) -> Stateful<Div> {
+    base(id)
+        .px_3()
+        .border_1()
+        .border_color(rgb(theme::line()))
+        .text_color(rgb(color))
+        .hover(|style| style.bg(rgb(theme::raised())))
+        .child(icon(icon_name, 15., color))
+        .child(label.into())
 }
 
 /// An outlined button with an icon and a label (for example Refresh).

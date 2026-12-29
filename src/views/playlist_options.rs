@@ -1,4 +1,4 @@
-//! The settings card of the playlist editor and its drop-downs.
+//! The options panel of the playlist editor and its drop-downs.
 
 use crate::ui::keyboard::Keyboard as _;
 use gpui::{
@@ -10,10 +10,12 @@ use crate::{
     theme,
     transitions::{MAX_MS, MIN_MS, Transition},
     types::{IntervalUnit, Playlist, PlaylistDraft, PlaylistOverrides, Scaling, parse_interval},
-    ui::{edit_text, icon, popup_item, slider, stepper, switch, text_field},
+    ui::{button, edit_text, icon, popup_item, slider, stepper, switch, text_field, tinted_button},
 };
 
-const NAME_MAX: usize = 40;
+/// Width of the editor's options panel, and of the controls in it.
+pub(crate) const PANEL_W: f32 = 320.;
+const CONTROL_W: f32 = PANEL_W - 34.;
 /// Step of the transition time slider.
 const MS_STEP: u32 = 100;
 
@@ -23,7 +25,7 @@ fn field(label: &'static str, control: impl IntoElement) -> Div {
 }
 
 /// The box that opens a drop-down.
-fn select_box(id: impl Into<ElementId>, label: String, width: f32) -> Stateful<Div> {
+pub(crate) fn select_box(id: impl Into<ElementId>, label: String, width: f32) -> Stateful<Div> {
     div()
         .id(id)
         .keyboard()
@@ -124,7 +126,7 @@ impl Shell {
     }
 
     fn interval_control(&self, draft: &PlaylistDraft, window: &Window, cx: &mut Context<Self>) -> Div {
-        let number = text_field("playlist-interval", &self.interval_focus, &draft.interval_text, "5", 64., window)
+        let number = text_field("playlist-interval", &self.interval_focus, &draft.interval_text, "5", CONTROL_W - 98., window)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let digit = event.keystroke.key_char.as_deref().is_some_and(|c| c.chars().all(|c| c.is_ascii_digit()));
                 if !(digit || event.keystroke.key == "backspace") {
@@ -145,7 +147,7 @@ impl Shell {
             EditorMenu::Unit,
             draft.unit,
             IntervalUnit::ALL.map(|unit| (unit, unit.label())).to_vec(),
-            80.,
+            90.,
             |draft, unit| {
                 draft.unit = unit;
                 if let Some(secs) = parse_interval(&draft.interval_text, unit) {
@@ -157,112 +159,86 @@ impl Shell {
         div().flex().gap_2().child(number).child(unit)
     }
 
-    /// One on/off line of the Overrides menu. `value` is what applies now.
-    fn override_switch(
+    /// One "Default / On / Off" line under "Overrides". "Default" leaves the global setting.
+    fn override_choice(
         &self,
-        index: usize,
+        menu: EditorMenu,
         label: &'static str,
-        value: bool,
-        set: fn(&mut PlaylistOverrides, bool),
+        value: Option<bool>,
+        pick: fn(&mut PlaylistDraft, Option<bool>),
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let control = switch(("override", index), value).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.edit_draft(|draft| set(&mut draft.playlist.overrides, !value), cx);
-        }));
-        div().flex().justify_between().items_center().gap_3().px_3().py_1().child(label).child(control).into_any_element()
+    ) -> Div {
+        let choices = vec![(None, "Default"), (Some(true), "On"), (Some(false), "Off")];
+        let select = self.choice_menu(menu, value, choices, 110., pick, cx);
+        div().flex().justify_between().items_center().gap_2().child(div().min_w_0().child(label)).child(select)
     }
 
-    fn overrides_menu(&self, draft: &PlaylistDraft, cx: &mut Context<Self>) -> Div {
+    fn overrides_section(&self, draft: &PlaylistDraft, cx: &mut Context<Self>) -> Div {
         let overrides = draft.playlist.overrides.clone();
         let count = overrides.count();
-        let label = if count == 0 { "Default".to_string() } else { format!("{count} changed") };
-        let scaling_open = draft.scaling_open;
-        let button = select_box("overrides-select", label, 130.);
-        self.editor_menu(EditorMenu::Overrides, button, 300., move |cx| {
-            let effective = overrides.apply(&self.settings);
-            let note = div()
-                .px_3()
-                .py_1()
-                .text_xs()
-                .text_color(rgb(theme::muted()))
-                .child("Override global settings for this playlist. Unset values use global defaults.");
+        let open = draft.overrides_open;
+        let label = if count == 0 { "Overrides".to_string() } else { format!("Overrides ({count} changed)") };
+        let color = if open { theme::accent() } else { theme::fg() };
+        let header = tinted_button("overrides-toggle", "sliders", label, color)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.popup = None;
+                this.edit_draft(|draft| draft.overrides_open = !draft.overrides_open, cx);
+            }));
+        let section = div().flex().flex_col().gap_2().child(header);
+        if !open {
+            return section;
+        }
 
-            let scaling_label = overrides.scaling.map_or("Default", Scaling::label);
-            let scaling = div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .px_3()
-                .py_1()
-                .child("Scaling")
-                .child(select_box("override-scaling", scaling_label.to_string(), 110.).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| this.edit_draft(|draft| draft.scaling_open = !draft.scaling_open, cx),
-                )));
-            // "Default" leaves it unset; `Scaling::Default` (the renderer's own) is "Renderer".
-            let choices: [(Option<Scaling>, &str); 5] = [
+        let effective = overrides.apply(&self.settings);
+        // "Default" leaves it unset; `Scaling::Default` (the renderer's own) is "Renderer".
+        let scaling = self.choice_menu(
+            EditorMenu::Scaling,
+            overrides.scaling,
+            vec![
                 (None, "Default"),
                 (Some(Scaling::Fill), "Fill"),
                 (Some(Scaling::Fit), "Fit"),
                 (Some(Scaling::Stretch), "Stretch"),
-                (Some(Scaling::Default), "Renderer default"),
-            ];
-            let scaling_list = choices.into_iter().enumerate().filter(|_| scaling_open).map(|(i, (value, label))| {
-                popup_item(("override-scaling-choice", i), overrides.scaling == value, div().pl_3().child(label))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.edit_draft(
-                            |draft| {
-                                draft.playlist.overrides.scaling = value;
-                                draft.scaling_open = false;
-                            },
-                            cx,
-                        );
-                    }))
-                    .into_any_element()
-            });
-            let scaling_list: Vec<_> = scaling_list.collect();
-
-            let shell = cx.entity();
-            let volume = slider(
-                "override-volume",
-                effective.volume,
-                120.,
-                move |value, _, cx| {
-                    shell.update(cx, |this, cx| this.edit_draft(|draft| draft.playlist.overrides.volume = Some(value), cx));
-                },
-                |_, _| {},
-            );
-            let volume = div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .child("Volume")
-                .child(
+                (Some(Scaling::Default), "Renderer"),
+            ],
+            110.,
+            |draft, scaling| draft.playlist.overrides.scaling = scaling,
+            cx,
+        );
+        let shell = cx.entity();
+        let volume = slider(
+            "override-volume",
+            effective.volume,
+            140.,
+            move |value, _, cx| {
+                shell.update(cx, |this, cx| this.edit_draft(|draft| draft.playlist.overrides.volume = Some(value), cx));
+            },
+            |_, _| {},
+        );
+        section
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::muted()))
+                    .child("For this playlist only. \"Default\" uses the global setting."),
+            )
+            .child(div().flex().justify_between().items_center().gap_2().child("Scaling").child(scaling))
+            .child(
+                div().flex().justify_between().items_center().gap_2().child("Volume").child(
                     div().flex().items_center().gap_2().child(volume).child(
                         div().w(px(36.)).text_xs().text_color(rgb(theme::muted())).child(format!("{}%", effective.volume)),
                     ),
-                );
-
-            let mut rows = vec![note.into_any_element(), scaling.into_any_element()];
-            rows.extend(scaling_list);
-            rows.push(volume.into_any_element());
-            rows.push(self.override_switch(0, "Audio reactive effects", effective.audio_reactive, |o, on| o.reactive = Some(on), cx));
-            rows.push(self.override_switch(1, "Disable mouse interaction", effective.disable_mouse, |o, on| o.disable_mouse = Some(on), cx));
-            rows.push(self.override_switch(2, "Disable parallax effect", effective.disable_parallax, |o, on| o.disable_parallax = Some(on), cx));
-            rows.push(self.override_switch(3, "Disable particle effects", effective.disable_particles, |o, on| o.disable_particles = Some(on), cx));
-            if count > 0 {
-                rows.push(
-                    popup_item("override-reset", false, div().child("Use global defaults"))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.edit_draft(|draft| draft.playlist.overrides = PlaylistOverrides::default(), cx);
-                        }))
-                        .into_any_element(),
-                );
-            }
-            rows
-        }, cx)
+                ),
+            )
+            .child(self.override_choice(EditorMenu::Reactive, "Audio reactive", overrides.reactive, |d, v| d.playlist.overrides.reactive = v, cx))
+            .child(self.override_choice(EditorMenu::Mouse, "Disable mouse", overrides.disable_mouse, |d, v| d.playlist.overrides.disable_mouse = v, cx))
+            .child(self.override_choice(EditorMenu::Parallax, "Disable parallax", overrides.disable_parallax, |d, v| d.playlist.overrides.disable_parallax = v, cx))
+            .child(self.override_choice(EditorMenu::Particles, "Disable particles", overrides.disable_particles, |d, v| d.playlist.overrides.disable_particles = v, cx))
+            .children((count > 0).then(|| {
+                button("override-reset", "Use global defaults", false).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.edit_draft(|draft| draft.playlist.overrides = PlaylistOverrides::default(), cx);
+                }))
+            }))
     }
 
     fn transition_time(&self, playlist: &Playlist, cx: &mut Context<Self>) -> Div {
@@ -273,7 +249,7 @@ impl Shell {
             "transition-ms",
             0,
             (ms - MIN_MS) as f32 / (MAX_MS - MIN_MS) as f32,
-            160.,
+            200.,
             steps,
             move |step, _, cx| {
                 shell.update(cx, |this, cx| {
@@ -303,45 +279,32 @@ impl Shell {
         } else {
             control
         };
-        div().flex().items_center().gap_2().when(!enabled, |row| row.opacity(0.45)).child(control).child(label)
+        div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .gap_3()
+            .when(!enabled, |row| row.opacity(0.45))
+            .child(div().min_w_0().child(label))
+            .child(control)
     }
 
-    pub(crate) fn playlist_options(&self, draft: &PlaylistDraft, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// The panel on the right of the editor: how the playlist runs.
+    pub(crate) fn playlist_options(&self, draft: &PlaylistDraft, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let playlist = &draft.playlist;
-        let name = text_field("playlist-name", &self.name_focus, &playlist.name, "Playlist name", 280., window).on_key_down(
-            cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                this.edit_draft(
-                    |draft| {
-                        edit_text(&mut draft.playlist.name, event, NAME_MAX);
-                    },
-                    cx,
-                );
-            }),
-        );
         let order = self.choice_menu(
             EditorMenu::Order,
             playlist.random,
             vec![(false, "Sequential"), (true, "Random")],
-            130.,
+            CONTROL_W,
             |draft, random| draft.playlist.random = random,
             cx,
         );
-        let selected = div()
-            .h(px(32.))
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded_lg()
-            .bg(rgb(theme::raised()))
-            .child(icon("clock", 14., theme::muted()))
-            .child(format!("{} wallpapers", playlist.keys.len()));
-
         let transition = self.choice_menu(
             EditorMenu::Transition,
             playlist.transition,
             Transition::CHOICES.map(|transition| (transition, transition.label())).to_vec(),
-            190.,
+            CONTROL_W,
             |draft, transition| draft.playlist.transition = transition,
             cx,
         );
@@ -351,47 +314,29 @@ impl Shell {
             .filter(|_| playlist.transition.uses_overlay())
             .map(|reason| div().text_xs().text_color(rgb(theme::amber())).child(reason));
 
-        let switches = div()
-            .flex()
-            .flex_wrap()
-            .gap_x_6()
-            .gap_y_2()
-            .child(self.option_switch(0, "Let videos finish", playlist.wait_for_video, true, |p| p.wait_for_video = !p.wait_for_video, cx))
-            .child(self.option_switch(1, "Change while paused", playlist.change_while_paused, true, |p| p.change_while_paused = !p.change_while_paused, cx))
-            .child(self.option_switch(2, "Always start with the first wallpaper", playlist.start_with_first, true, |p| p.start_with_first = !p.start_with_first, cx))
-            .child(self.option_switch(3, "Show the first one at startup only", playlist.first_only_at_start, playlist.start_with_first, |p| p.first_only_at_start = !p.first_only_at_start, cx));
-
         div()
+            .id("playlist-panel")
+            .w(px(PANEL_W))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .flex_none()
             .gap_3()
             .p_4()
             .rounded_xl()
             .bg(rgb(theme::card()))
             .border_1()
             .border_color(rgb(theme::line()))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_end()
-                    .justify_between()
-                    .gap_4()
-                    .child(field("Playlist Name", name))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_end()
-                            .gap_4()
-                            .child(field("Rotation Interval", self.interval_control(draft, window, cx)))
-                            .child(field("Order", order))
-                            .child(field("Overrides", self.overrides_menu(draft, cx)))
-                            .child(field("Selected", selected)),
-                    ),
-            )
-            .child(div().flex().flex_wrap().items_end().gap_4().child(field("Transition", transition)).children(time).children(warning))
-            .child(switches)
+            .child(field("Change every", self.interval_control(draft, window, cx)))
+            .child(field("Order", order))
+            .child(field("Transition", transition))
+            .children(time)
+            .children(warning)
+            .child(self.option_switch(0, "Let videos finish", playlist.wait_for_video, true, |p| p.wait_for_video = !p.wait_for_video, cx))
+            .child(self.option_switch(1, "Change while paused", playlist.change_while_paused, true, |p| p.change_while_paused = !p.change_while_paused, cx))
+            .child(self.option_switch(2, "Always start with the first wallpaper", playlist.start_with_first, true, |p| p.start_with_first = !p.start_with_first, cx))
+            .child(self.option_switch(3, "Show the first one at startup only", playlist.first_only_at_start, playlist.start_with_first, |p| p.first_only_at_start = !p.first_only_at_start, cx))
+            .child(self.overrides_section(draft, cx))
     }
 }

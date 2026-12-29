@@ -13,9 +13,8 @@ use crate::{
         WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopItem, WorkshopMode, WorkshopSort, kind_label, normalize,
     },
     ui::{
-        button, close_button, edit_text, heading, icon, icon_button, picture, pill, primary_button, tag_chips,
-        text_field,
-        tooltip,
+        close_button, edit_text, ghost_button, icon, page_title, picture, pill, primary_button, tag_chips, text_field,
+        tinted_button,
     },
     views::{
         card,
@@ -23,6 +22,8 @@ use crate::{
     },
 };
 
+/// Side of a preview card.
+const CELL: f32 = 140.;
 /// Height of a section's title line.
 const HEAD_H: f32 = 44.;
 /// Space under a section.
@@ -97,7 +98,7 @@ impl Shell {
         div()
             .id(ElementId::NamedInteger("workshop-card".into(), unique as u64))
             .keyboard()
-            .size(px(theme::CELL))
+            .size(px(CELL))
             .flex_none()
             .relative()
             .rounded_xl()
@@ -155,14 +156,14 @@ impl Shell {
                     .enumerate()
                     .map(|(i, item)| self.workshop_card(item, first + row * columns + i, cx))
                     .collect();
-                div().flex().flex_none().gap(px(theme::GAP)).pb(px(theme::GAP)).h(px(theme::CELL + theme::GAP)).children(cards)
+                div().flex().flex_none().gap(px(theme::GAP)).pb(px(theme::GAP)).h(px(CELL + theme::GAP)).children(cards)
             })
             .collect()
     }
 
     /// A line of text that takes the place of a row of cards.
     fn row_message(text: String, color: u32) -> Div {
-        div().h(px(theme::CELL + theme::GAP)).flex_none().text_color(rgb(color)).child(text)
+        div().h(px(CELL + theme::GAP)).flex_none().text_color(rgb(color)).child(text)
     }
 
     /// One Discover section: its title, "See more", the star, and a couple of rows of previews.
@@ -192,11 +193,10 @@ impl Shell {
                     .items_center()
                     .gap_1()
                     .text_xs()
-                    .text_color(rgb(theme::muted()))
+                    .text_color(rgb(theme::accent()))
                     .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(theme::fg())))
+                    .hover(|style| style.text_color(rgb(theme::accent_hover())))
                     .child("See more")
-                    .child(icon("arrow-down", 11., theme::muted()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_workshop_section(id, cx))),
             )
             .child(div().flex_1())
@@ -204,7 +204,10 @@ impl Shell {
                 div()
                     .id(("favorite", number))
                     .keyboard()
-                    .size(px(28.))
+                    .border_1()
+                    .border_color(rgb(theme::line()))
+                    .w(px(40.))
+                    .h(px(30.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -250,7 +253,7 @@ impl Shell {
             let state = self.workshop.sections.get(section.id);
             let shown = state.map_or(0, |state| state.items.len().min(DISCOVER_LIMIT));
             let rows = if shown == 0 { 1 } else { shown.div_ceil(columns) };
-            let height = HEAD_H + rows as f32 * (theme::CELL + theme::GAP) + SECTION_GAP;
+            let height = HEAD_H + rows as f32 * (CELL + theme::GAP) + SECTION_GAP;
             if y + height >= top - MARGIN && y <= top + view + MARGIN {
                 blocks.push(self.discover_section(section, number, state, columns, height, cx));
             } else {
@@ -334,7 +337,7 @@ impl Shell {
             };
             return vec![Self::row_message(text.into(), theme::muted()).into_any_element()];
         }
-        let row_height = theme::CELL + theme::GAP;
+        let row_height = CELL + theme::GAP;
         let mut blocks = Vec::new();
         let rows = self.card_rows(&state.items, columns, 0, cx);
         // Rebuild only the rows near the window; the others become spacers.
@@ -355,7 +358,7 @@ impl Shell {
         let downloading = self.workshop.downloading.as_deref() == Some(item.id.as_str());
         let animate = self.settings.animate_previews;
 
-        let cover = card::cover(theme::DETAILS_WIDTH - 32., picture(item.preview.as_deref(), 0, animate));
+        let cover = card::cover(theme::details_width() - 32., picture(item.preview.as_deref(), 0, animate));
         let title = card::title_block(
             item.title.clone(),
             Some(card::rating_row(item.rating).into_any_element()),
@@ -371,42 +374,35 @@ impl Shell {
             Some("download"),
             if busy { "Waiting for Steam..." } else { "Subscribe" },
         )
-        .flex_1()
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.steam_request(steam::Action::Subscribe, vec![subscribe_id.clone()], cx);
         }));
         let download_id = item.id.clone();
         let download = (!self.settings.steam_user.is_empty()).then(|| {
-            icon_button("workshop-download", "download")
-                .border_1()
-                .border_color(rgb(theme::line()))
-                .tooltip(tooltip(if downloading { "Downloading..." } else { "Download with steamcmd" }))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.download_workshop(download_id.clone(), cx);
-                }))
+            let label = if downloading { "Downloading..." } else { "Download with steamcmd" };
+            ghost_button("workshop-download", "download", label).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.download_workshop(download_id.clone(), cx);
+            }))
         });
         let open_id = item.id.clone();
-        let open_in_steam = icon_button("open-in-steam", "external-link")
-            .border_1()
-            .border_color(rgb(theme::line()))
-            .tooltip(tooltip("Open in Steam"))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        let open_in_steam = ghost_button("open-in-steam", "external-link", "Open in Steam").on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
                 this.steam_note = match workshop::open_in_steam(&open_id) {
                     Ok(()) => "Opened in Steam.".to_string(),
                     Err(error) => error,
                 };
                 cx.notify();
-            }));
+            },
+        ));
+        let actions = div().flex().flex_col().gap_2();
         let action = match installed_at {
-            Some(library_index) => div()
-                .flex()
-                .flex_col()
-                .gap_2()
+            Some(library_index) => actions
                 .child(self.apply_button(ApplyTarget::Wallpaper(library_index), cx))
                 .child(self.uninstall_button("uninstall", vec![item.id.clone()], cx))
-                .into_any_element(),
-            None => div().flex().gap_1().child(subscribe).children(download).child(open_in_steam).into_any_element(),
-        };
+                .child(open_in_steam),
+            None => actions.child(subscribe).children(download).child(open_in_steam),
+        }
+        .into_any_element();
 
         let facts = card::facts(
             item.kind().unwrap_or_else(|| "N/A".to_string()),
@@ -466,13 +462,16 @@ impl Shell {
     pub(crate) fn workshop_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let state = &self.workshop;
         let details = state.selected.clone().map(|item| self.workshop_details(item, cx));
-        let panel = if details.is_some() { theme::DETAILS_WIDTH } else { 0. };
-        let width = f32::from(window.viewport_size().width) - theme::nav_width() - panel - 2. * theme::GAP;
-        let columns = (((width + theme::GAP) / (theme::CELL + theme::GAP)) as usize).max(1);
+        let panel = if details.is_some() { theme::details_width() } else { 0. };
+        let width = f32::from(window.viewport_size().width) - theme::nav_width() - panel - 2. * theme::PAGE_PAD;
+        let columns = (((width + theme::GAP) / (CELL + theme::GAP)) as usize).max(1);
         let view = f32::from(window.viewport_size().height);
         let top = (-f32::from(self.workshop_scroll.offset().y)).max(0.);
 
-        let search = text_field("workshop-search", &self.search_focus, &state.query, "Search the Workshop", 300., window)
+        // What the title, the buttons and the gaps between them take from the row.
+        let search_width = (f32::from(window.viewport_size().width) - theme::nav_width() - panel - 2. * theme::PAGE_PAD - 780.)
+            .clamp(150., 520.);
+        let search = text_field("workshop-search", &self.search_focus, &state.query, if search_width < 210. { "Search" } else { "Search the Workshop" }, search_width, window)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter" {
                     // Enter searches right away and cancels the pending timer.
@@ -503,32 +502,28 @@ impl Shell {
         );
 
         // Discover / Browse.
-        let mode_button = |id: &'static str, glyph: &'static str, mode: WorkshopMode, cx: &mut Context<Self>| {
+        let mode_button = |id: &'static str, glyph: &'static str, label: &'static str, mode: WorkshopMode, cx: &mut Context<Self>| {
             let on = state.mode == mode;
-            div()
-                .id(id)
-                .keyboard()
-                .size(px(28.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .cursor_pointer()
-                .bg(rgb(if on { theme::raised() } else { theme::bg() }))
-                .hover(|style| style.bg(rgb(theme::raised())))
-                .child(icon(glyph, 15., if on { theme::fg() } else { theme::muted() }))
+            tinted_button(id, glyph, label, if on { theme::accent() } else { theme::fg() })
+                .when(on, |button| button.bg(rgb(theme::accent_soft())).border_color(rgb(theme::accent())))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_workshop_mode(mode, cx)))
         };
         let toolbar = div()
             .flex()
+            .flex_wrap()
+            .flex_none()
             .items_center()
             .gap_2()
-            .child(mode_button("workshop-discover", "compass", WorkshopMode::Discover, cx))
-            .child(mode_button("workshop-browse", "grid-2x2", WorkshopMode::Browse, cx))
+            .child(page_title("Workshop"))
+            .child(mode_button("workshop-discover", "compass", "Discover", WorkshopMode::Discover, cx))
+            .child(mode_button("workshop-browse", "grid-2x2", "Browse", WorkshopMode::Browse, cx))
             .child(search)
             .child(filter)
-            .child(sort);
+            .child(sort)
+            .child(
+                ghost_button("refresh-workshop", "refresh", "Refresh")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fetch_workshop(cx))),
+            );
 
         // "<- Trending" above a section opened with See more.
         let section_title = state.open_section.and_then(crate::types::find_section).map(|section| {
@@ -604,17 +599,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .p(px(theme::GAP))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(heading("Workshop", "Browse wallpapers from Steam Workshop"))
-                            .child(button("refresh-workshop", "Refresh", false).on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| this.fetch_workshop(cx),
-                            ))),
-                    )
+                    .p(px(theme::PAGE_PAD))
                     .child(toolbar)
                     .children(section_title)
                     .child(div().relative().flex_1().min_h_0().child(scroll_area).children(to_top)),

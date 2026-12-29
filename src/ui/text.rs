@@ -1,14 +1,10 @@
-use gpui::{Div, FontWeight, SharedString, div, prelude::*, rgb};
+use gpui::{Div, FontWeight, div, prelude::*, rgb};
 
 use crate::{theme, ui::icon};
 
-/// Page title with a muted line under it.
-pub fn heading(title: &'static str, subtitle: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .child(div().text_2xl().font_weight(FontWeight::BOLD).child(title))
-        .child(div().text_color(rgb(theme::muted())).child(subtitle.into()))
+/// The title at the top of a page.
+pub fn page_title(title: &'static str) -> Div {
+    div().text_xl().font_weight(FontWeight::BOLD).child(title)
 }
 
 /// A "icon label ... value" row for the details panel.

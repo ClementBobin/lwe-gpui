@@ -194,8 +194,8 @@ pub struct PlaylistDraft {
     pub filters: Filters,
     pub sort: LibrarySort,
     pub sort_desc: bool,
-    /// The Scaling list inside the Overrides menu is open.
-    pub scaling_open: bool,
+    /// The "Overrides" section is unfolded.
+    pub overrides_open: bool,
 }
 
 impl PlaylistDraft {
@@ -211,7 +211,7 @@ impl PlaylistDraft {
             filters: Filters::default(),
             sort: LibrarySort::Name,
             sort_desc: false,
-            scaling_open: false,
+            overrides_open: false,
         }
     }
 }

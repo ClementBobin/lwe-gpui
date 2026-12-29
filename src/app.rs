@@ -1,7 +1,6 @@
 //! The root view and the state shared by every screen.
 
 use std::{
-    cell::RefCell,
     collections::{BTreeSet, HashMap},
     path::PathBuf,
     sync::Arc,
@@ -67,7 +66,6 @@ pub struct Shell {
     /// The menu that floats over the page (filters, sort, or an Apply monitor list).
     pub(crate) popup: Option<Popup>,
     /// Horizontal scroll position of each playlist's wallpaper row, by playlist position.
-    pub(crate) playlist_scrolls: RefCell<Vec<ScrollHandle>>,
     /// True while a background thread reads the size and resolution of every wallpaper.
     pub(crate) meta_loading: bool,
     /// Whether the renderer log window is open.
@@ -94,6 +92,9 @@ pub struct Shell {
     last_status: SharedString,
     /// The desktop asked for less motion when the app started.
     system_reduced_motion: bool,
+    /// The theme files found, and why the chosen one could not be used.
+    pub(crate) theme_names: Vec<String>,
+    pub(crate) theme_error: Option<String>,
     /// Adjustable properties of the wallpapers selected so far, by wallpaper key.
     pub(crate) properties: HashMap<String, Properties>,
     /// The "scan all wallpapers" run in progress, and why the last one stopped early.
@@ -182,11 +183,14 @@ pub struct Shell {
     pub(crate) property_draft: String,
     /// Set once the window has been asked to tell us when the desktop theme changes.
     pub(crate) appearance_watched: bool,
-    /// Displays page: the monitor whose details are open.
-    pub(crate) display_open: Option<usize>,
-    pub(crate) tray_expanded: bool,
-    pub(crate) scan_expanded: bool,
-    pub(crate) window_expanded: bool,
+    /// Displays page: the playlist chosen to apply instead of the selected wallpaper.
+    pub(crate) displays_playlist: Option<usize>,
+    /// Playlists page: the playlist whose Delete button waits for a second press.
+    pub(crate) delete_armed: Option<usize>,
+    /// Settings page: the section shown, and the search typed above it.
+    pub(crate) settings_section: usize,
+    pub(crate) settings_query: String,
+    pub(crate) settings_focus: FocusHandle,
     pub(crate) backend: Backend,
     pub(crate) status: SharedString,
 }
@@ -250,8 +254,10 @@ pub enum Popup {
     Setting(SettingMenu),
     /// A drop-down of the playlist editor.
     Editor(EditorMenu),
-    /// The Edit / Delete menu behind the three dots of a playlist.
-    Playlist(usize),
+    /// Displays page: the scaling list of one monitor.
+    MonitorScaling(usize),
+    /// Displays page: what "Apply to displays" applies.
+    ApplyItem,
 }
 
 /// The drop-downs of the playlist editor.
@@ -259,8 +265,13 @@ pub enum Popup {
 pub enum EditorMenu {
     Unit,
     Order,
-    Overrides,
     Transition,
+    /// The five choices under "Overrides".
+    Scaling,
+    Reactive,
+    Mouse,
+    Parallax,
+    Particles,
 }
 
 /// The drop-downs of the Settings page.
@@ -305,7 +316,7 @@ impl Shell {
     pub fn new(cx: &mut Context<Self>, tray: Option<Tray>) -> Self {
         let (library, real) = library::load();
         let (displays, displays_real) = displays::detect();
-        Self {
+        let mut shell = Self {
             library,
             real,
             page: Page::Installed,
@@ -322,7 +333,6 @@ impl Shell {
             library_sort: LibrarySort::Name,
             sort_desc: false,
             popup: None,
-            playlist_scrolls: RefCell::new(Vec::new()),
             meta_loading: false,
             show_logs: false,
             screens: Vec::new(),
@@ -393,13 +403,18 @@ impl Shell {
             assets_draft: Settings::load().assets_dir,
             assets_focus: cx.focus_handle(),
             appearance_watched: false,
-            display_open: None,
-            tray_expanded: true,
-            scan_expanded: false,
-            window_expanded: true,
+            displays_playlist: None,
+            delete_armed: None,
+            settings_section: 0,
+            settings_query: String::new(),
+            settings_focus: cx.focus_handle(),
             backend: Backend::default(),
             status: "No active wallpaper".into(),
-        }
+            theme_names: Vec::new(),
+            theme_error: None,
+        };
+        shell.load_theme();
+        shell
     }
 
     pub(crate) fn save_settings(&self) {
@@ -421,6 +436,7 @@ impl Shell {
         self.settings = Settings { steam_user, ..Settings::default() };
         self.window_size_draft.clear();
         self.assets_draft.clear();
+        self.load_theme();
         self.sync_autostart();
         self.commit_playback();
     }
@@ -1446,6 +1462,15 @@ impl Shell {
         }
     }
 
+    /// "Start with this at launch": the wallpaper or playlist the app starts with from now on.
+    pub(crate) fn set_startup_choice(&mut self, target: ApplyTarget) {
+        let Some(pick) = self.pick_text(target) else { return };
+        self.settings.startup_choice = pick;
+        self.settings.startup_mode = StartupMode::Chosen;
+        self.save_settings();
+        self.status = "The app will start with this".into();
+    }
+
     /// The name of the chosen startup wallpaper or playlist, if it still exists.
     pub(crate) fn startup_choice_name(&self) -> Option<String> {
         match parse_pick(&self.settings.startup_choice)? {
@@ -1863,8 +1888,9 @@ impl Shell {
             _ => {}
         }
         self.playlists.remove(index);
-        // Scroll positions are kept by playlist position, which just shifted.
-        self.playlist_scrolls.borrow_mut().clear();
+        // Both are kept by playlist position, which just shifted.
+        self.delete_armed = None;
+        self.displays_playlist = None;
         self.save_playlists();
     }
 }
@@ -1933,7 +1959,7 @@ impl Shell {
                     .occlude()
                     .shadow_lg()
                     .child(self.details(index, window, cx));
-                Some(motion::slide_from_right(drawer, "details-drawer", theme::DETAILS_WIDTH))
+                Some(motion::slide_from_right(drawer, "details-drawer", theme::details_width()))
             }
             None => None,
         }
@@ -1967,7 +1993,7 @@ impl Render for Shell {
         };
         theme::set_light(light);
         let layout = self.settings.layout;
-        theme::set_nav_width(layout.nav_width());
+        theme::set_nav_width(layout.nav_width(&theme::custom().sizes));
         motion::set_level(self.settings.motion.level(self.system_reduced_motion));
         self.watch_status(cx);
         self.keep_focus(window, cx);
@@ -1979,7 +2005,7 @@ impl Render for Shell {
             Page::Installed => self.installed(window, cx).into_any_element(),
             Page::Workshop => self.workshop_page(window, cx).into_any_element(),
             Page::Playlists => self.playlists_page(window, cx),
-            Page::Displays => self.displays_page(cx).into_any_element(),
+            Page::Displays => self.displays_page(window, cx).into_any_element(),
             Page::Settings => self.settings_page(window, cx).into_any_element(),
         };
         let content = motion::enter(div().size_full().child(content), ("page", self.page as usize));

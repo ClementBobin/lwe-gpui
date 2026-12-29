@@ -1,6 +1,6 @@
 //! Every animation of the interface. (Wallpaper transitions live in `transitions/`.)
 //!
-//! Full plays movement and fades of 150 to 300 ms, Reduced only short fades, Off nothing.
+//! Full plays movement and fades (150 to 300 ms unless a theme file changes it), Reduced only short fades, Off nothing.
 
 use std::{
     sync::atomic::{AtomicU8, Ordering},
@@ -34,25 +34,36 @@ fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }
 
-fn timed(ms: u64) -> Animation {
-    Animation::new(Duration::from_millis(ms)).with_easing(ease_out)
+/// `share` of the theme's duration (200 ms unless a theme says otherwise).
+fn timed(share: f32) -> Animation {
+    Animation::new(duration(share)).with_easing(ease_out)
+}
+
+fn duration(share: f32) -> Duration {
+    // Never zero: a zero-length animation has no progress to report.
+    Duration::from_millis(((theme::custom().animation.duration_ms as f32 * share) as u64).max(1))
 }
 
 /// Fades in. Safe on absolutely positioned elements.
 pub fn fade<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>) -> AnyElement {
     match level() {
         MotionLevel::Off => element.into_any_element(),
-        _ => element.with_animation(id, timed(150), |element, t| element.opacity(t)).into_any_element(),
+        _ => {
+            // Reduced stays short whatever the theme says.
+            let share = if full() { 0.75 } else { (150. / theme::custom().animation.duration_ms.max(1) as f32).min(0.75) };
+            element.with_animation(id, timed(share), |element, t| element.opacity(t)).into_any_element()
+        }
     }
 }
 
-/// A new page or block: fades in and, under Full, rises 8 px. Not for absolute elements.
+/// A new page or block: fades in and, under Full, rises a little. Not for absolute elements.
 pub fn enter<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>) -> AnyElement {
     if !full() {
         return fade(element, id);
     }
+    let rise = theme::custom().animation.card_rise_px;
     element
-        .with_animation(id, timed(200), |element, t| element.relative().top(px(8. * (1. - t))).opacity(t))
+        .with_animation(id, timed(1.), move |element, t| element.relative().top(px(rise * (1. - t))).opacity(t))
         .into_any_element()
 }
 
@@ -61,18 +72,20 @@ pub fn slide_from_right<E: Styled + IntoElement + 'static>(element: E, id: impl 
     if !full() {
         return fade(element, id);
     }
-    element.with_animation(id, timed(300), move |element, t| element.right(px(-width * (1. - t)))).into_any_element()
+    element.with_animation(id, timed(1.5), move |element, t| element.right(px(-width * (1. - t)))).into_any_element()
 }
 
 /// A wallpaper card arriving with its page, each a little after the one before it.
 /// The card must already be `relative`.
 pub fn stagger<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>, index: usize, opacity: f32) -> AnyElement {
-    let delay = index.min(12) as f32 * 25.;
-    let total = delay + 200.;
+    let motion = theme::custom().animation;
+    let each = motion.duration_ms.max(1) as f32;
+    let delay = index.min(12) as f32 * each / 8.;
+    let total = delay + each;
     element
         .with_animation(id, Animation::new(Duration::from_millis(total as u64)), move |element, t| {
-            let t = ease_out(((t * total - delay) / 200.).clamp(0., 1.));
-            element.top(px(8. * (1. - t))).opacity(opacity * t)
+            let t = ease_out(((t * total - delay) / each).clamp(0., 1.));
+            element.top(px(motion.card_rise_px * (1. - t))).opacity(opacity * t)
         })
         .into_any_element()
 }
@@ -88,14 +101,14 @@ pub fn glide<E: IntoElement + 'static>(
     if !full() {
         return place(element, to).into_any_element();
     }
-    element.with_animation(id, timed(200), move |element, t| place(element, from + (to - from) * t)).into_any_element()
+    element.with_animation(id, timed(1.), move |element, t| place(element, from + (to - from) * t)).into_any_element()
 }
 
 /// Three small bars that dance while something plays. Still under Reduced and Off.
 pub fn equalizer() -> Div {
     div().flex().items_end().gap(px(2.)).h(px(14.)).flex_none().children((0..3).map(|i| {
         let bar = div().w(px(3.)).rounded_sm().bg(rgb(theme::accent()));
-        if !full() {
+        if !full() || !theme::custom().animation.equalizer {
             return bar.h(px([8., 14., 10.][i])).into_any_element();
         }
         // A low frame rate: a wallpaper app should cost next to nothing while idle.

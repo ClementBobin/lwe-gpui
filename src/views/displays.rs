@@ -1,124 +1,114 @@
 use crate::ui::keyboard::Keyboard as _;
-use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, div, hsla, prelude::*, px, rgb};
+use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, Window, deferred, div, prelude::*, px, rgb};
 
 use crate::{
-    app::{Screens, Shell},
+    app::{ApplyTarget, Popup, Screens, Shell},
     system::displays,
     theme,
     types::{Page, Scaling},
-    ui::{artwork, button, danger_button, ghost_button, heading, icon, icon_button, pill},
+    ui::{artwork, button, danger_button, ghost_button, icon, icon_button, menu_panel, page_title, pill, popup_item, tinted_button},
+    views::playlist_options::select_box,
 };
 
-const MAP_WIDTH: f32 = 640.;
-const MAP_HEIGHT: f32 = 190.;
-/// Space left between neighbouring monitors in the layout, so each one reads as its own tile.
-const TILE_GAP: f32 = 12.;
+/// Height of a monitor's preview.
+const PREVIEW_H: f32 = 150.;
+/// Narrowest monitor card; more columns are used while each stays this wide.
+const CARD_MIN: f32 = 300.;
+
+fn panel() -> Div {
+    div().flex().flex_col().gap_3().p_4().rounded_xl().bg(rgb(theme::card())).border_1().border_color(rgb(theme::line()))
+}
 
 impl Shell {
-    /// The monitor layout, drawn to scale. A monitor with no wallpaper shows a "+": clicking it
-    /// makes that monitor the target and opens Installed to pick one. Clicking one that already
-    /// has a wallpaper only makes it the target.
-    fn monitor_map(&self, cx: &mut Context<Self>) -> Div {
-        let min_x = self.displays.iter().map(|d| d.x).min().unwrap_or(0);
-        let min_y = self.displays.iter().map(|d| d.y).min().unwrap_or(0);
-        let max_x = self.displays.iter().map(|d| d.x + d.width as i32).max().unwrap_or(1);
-        let max_y = self.displays.iter().map(|d| d.y + d.height as i32).max().unwrap_or(1);
-        let total_w = ((max_x - min_x) as f32).max(1.);
-        let total_h = ((max_y - min_y) as f32).max(1.);
-        let scale = (MAP_WIDTH / total_w).min(MAP_HEIGHT / total_h);
-
-        let monitors: Vec<Stateful<Div>> = self
-            .displays
-            .iter()
-            .enumerate()
-            .map(|(i, display)| {
-                let wallpaper = self.wallpaper_on(&display.name);
-                let body = match wallpaper {
-                    Some(index) => artwork(&self.library[index], index, self.settings.animate_previews),
-                    None => div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon("plus", 22., theme::muted()))
-                        .into_any_element(),
-                };
-                let name = display.name.clone();
-                div()
-                    .id(("monitor", i))
-                    .keyboard()
-                    .absolute()
-                    .left(px((display.x - min_x) as f32 * scale + TILE_GAP / 2.))
-                    .top(px((display.y - min_y) as f32 * scale + TILE_GAP / 2.))
-                    .w(px((display.width as f32 * scale - TILE_GAP).max(40.)))
-                    .h(px((display.height as f32 * scale - TILE_GAP).max(30.)))
-                    .rounded_lg()
-                    .overflow_hidden()
-                    .border_2()
-                    .border_color(rgb(if self.target == i { theme::fg() } else { theme::line() }))
-                    .bg(rgb(theme::card()))
-                    .cursor_pointer()
-                    .child(body)
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .rounded_br_md()
-                            .bg(hsla(0., 0., 0., if wallpaper.is_some() { 0.65 } else { 0. }))
-                            .text_color(rgb(if wallpaper.is_some() { 0xffffff } else { theme::fg() }))
-                            .child(display.name.clone()),
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_target(i);
-                        if wallpaper.is_none() {
-                            this.status = format!("Choose a wallpaper for {name}").into();
-                            this.page = Page::Installed;
+    /// The scaling of one monitor: "Default" follows the global setting.
+    fn monitor_scaling(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let name = self.displays[i].name.clone();
+        let chosen = self.settings.monitor_scaling.get(&name).copied();
+        let open = self.popup == Some(Popup::MonitorScaling(i));
+        let choices: [(&'static str, Option<Scaling>); 4] = [
+            ("Default", None),
+            (Scaling::Fill.label(), Some(Scaling::Fill)),
+            (Scaling::Fit.label(), Some(Scaling::Fit)),
+            (Scaling::Stretch.label(), Some(Scaling::Stretch)),
+        ];
+        let label = chosen.map_or("Default", Scaling::label);
+        let select = select_box(("monitor-scaling", i), label.to_string(), 130.).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.popup = if open { None } else { Some(Popup::MonitorScaling(i)) };
+                cx.notify();
+            },
+        ));
+        let list = open.then(|| {
+            let items: Vec<_> = choices
+                .into_iter()
+                .enumerate()
+                .map(|(k, (label, value))| {
+                    let name = name.clone();
+                    popup_item(("monitor-scaling-choice", k), chosen == value, div().child(label)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            match value {
+                                Some(scaling) => this.settings.monitor_scaling.insert(name.clone(), scaling),
+                                None => this.settings.monitor_scaling.remove(&name),
+                            };
                             this.popup = None;
-                        }
-                        cx.notify();
-                    }))
-            })
-            .collect();
-
-        div().relative().w(px(total_w * scale)).h(px(total_h * scale)).children(monitors)
+                            // Saves, and restarts the renderers that run with a different scaling.
+                            this.commit_playback();
+                            cx.notify();
+                        },
+                    ))
+                })
+                .collect();
+            menu_panel("monitor-scaling-list", &self.popup_focus, 130.).children(items)
+        });
+        div().relative().child(select).children(list.map(|list| deferred(list).with_priority(2)))
     }
 
-    /// The details under a monitor's row: its own scaling, its position, and what to do with it.
-    fn display_details(&self, i: usize, cx: &mut Context<Self>) -> Div {
+    /// One monitor: its preview, where it is, its scaling and what to do with it. Clicking the
+    /// preview makes it the target, and with no wallpaper yet opens Installed to pick one.
+    fn monitor_card(&self, i: usize, width: f32, cx: &mut Context<Self>) -> Div {
         let display = &self.displays[i];
         let name = display.name.clone();
-        let chosen = self.settings.monitor_scaling.get(&name).copied();
-        let mut choices: Vec<(&'static str, Option<Scaling>)> = vec![("Default", None)];
-        choices.extend(
-            [Scaling::Fill, Scaling::Fit, Scaling::Stretch].into_iter().map(|scaling| (scaling.label(), Some(scaling))),
-        );
-
-        let scaling = div().flex().gap_1().children(choices.into_iter().enumerate().map(|(k, (label, value))| {
-            let name = name.clone();
-            button(("monitor-scaling", i * 10 + k), label, chosen == value).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    match value {
-                        Some(scaling) => this.settings.monitor_scaling.insert(name.clone(), scaling),
-                        None => this.settings.monitor_scaling.remove(&name),
-                    };
-                    // Saves, and restarts the renderers that run with a different scaling.
-                    this.commit_playback();
-                    cx.notify();
-                },
-            ))
-        }));
-
+        let wallpaper = self.wallpaper_on(&name);
+        let target = self.target == i;
+        let body = match wallpaper {
+            Some(index) => artwork(&self.library[index], index, self.settings.animate_previews),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("plus", 22., theme::muted()))
+                .into_any_element(),
+        };
+        let preview_name = name.clone();
+        let preview = div()
+            .id(("monitor", i))
+            .keyboard()
+            .h(px(PREVIEW_H))
+            .w_full()
+            .rounded_lg()
+            .overflow_hidden()
+            .bg(rgb(theme::raised()))
+            .cursor_pointer()
+            .child(body)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.set_target(i);
+                if wallpaper.is_none() {
+                    this.status = format!("Choose a wallpaper for {preview_name}").into();
+                    this.page = Page::Installed;
+                    this.popup = None;
+                }
+                cx.notify();
+            }));
+        let title = wallpaper.map_or_else(|| "No wallpaper".to_string(), |index| self.library[index].title.to_string());
+        let detail = format!("{}x{} at {}, {} - {title}", display.width, display.height, display.x, display.y);
+        let heading = if display.primary { format!("{name} (primary)") } else { name.clone() };
         let stop_name = name.clone();
-        let has_wallpaper = self.wallpaper_on(&name).is_some();
         let actions = div()
             .flex()
-            .items_center()
+            .flex_wrap()
             .gap_2()
-            .child(button(("use-target", i), if self.target == i { "Target" } else { "Use as target" }, self.target == i).on_click(
+            .child(tinted_button(("use-target", i), "check", if target { "Target" } else { "Use as target" }, if target { theme::accent() } else { theme::fg() }).on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.set_target(i);
                     cx.notify();
@@ -128,10 +118,11 @@ impl Shell {
                 move |this, _: &ClickEvent, _, cx| {
                     this.set_target(i);
                     this.page = Page::Installed;
+                    this.popup = None;
                     cx.notify();
                 },
             )))
-            .children(has_wallpaper.then(|| {
+            .children(wallpaper.is_some().then(|| {
                 danger_button(("stop-monitor", i), Some("square"), "Stop").on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         this.stop_screen(&stop_name);
@@ -139,33 +130,63 @@ impl Shell {
                     },
                 ))
             }));
-
-        let line = |label: &'static str, value: Div| {
-            div().flex().items_center().justify_between().gap_3().child(div().text_color(rgb(theme::muted())).child(label)).child(value)
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .px_4()
-            .py_3()
-            .border_t_1()
-            .border_color(rgb(theme::line()))
-            .child(line("Scaling", scaling))
-            .child(line(
-                "Position",
-                div().child(format!(
-                    "{}, {}{}",
-                    display.x,
-                    display.y,
-                    if display.primary { "  (primary)" } else { "" }
-                )),
-            ))
+        panel()
+            .w(px(width))
+            .flex_none()
+            .gap_2()
+            .when(target, |card| card.border_color(rgb(theme::accent())))
+            .child(preview)
+            .child(div().font_weight(FontWeight::BOLD).child(heading))
+            .child(div().truncate().text_xs().text_color(rgb(theme::muted())).child(detail))
+            .child(div().flex().items_center().justify_between().child("Scaling").child(self.monitor_scaling(i, cx)))
             .child(actions)
+    }
+
+    /// What "Apply to displays" applies: the chosen playlist, else the wallpaper selected on
+    /// Installed, else the one that is playing.
+    fn apply_subject(&self) -> Option<(ApplyTarget, String)> {
+        if let Some(index) = self.displays_playlist.filter(|&i| i < self.playlists.len()) {
+            return Some((ApplyTarget::Playlist(index), self.playlists[index].name.clone()));
+        }
+        let index = self.selected.or(self.active)?;
+        Some((ApplyTarget::Wallpaper(index), self.library.get(index)?.title.to_string()))
+    }
+
+    fn item_select(&self, cx: &mut Context<Self>) -> Div {
+        let open = self.popup == Some(Popup::ApplyItem);
+        let wallpaper = self
+            .selected
+            .or(self.active)
+            .and_then(|i| self.library.get(i))
+            .map_or_else(|| "No wallpaper selected".to_string(), |w| format!("{} (selected wallpaper)", w.title));
+        let playlist = self.displays_playlist.filter(|&i| i < self.playlists.len());
+        let label = playlist.map_or_else(|| wallpaper.clone(), |i| format!("Playlist: {}", self.playlists[i].name));
+        let select = select_box("apply-item", label, 320.).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.popup = if open { None } else { Some(Popup::ApplyItem) };
+            cx.notify();
+        }));
+        let list = open.then(|| {
+            let options = std::iter::once((None, wallpaper))
+                .chain(self.playlists.iter().enumerate().map(|(i, p)| (Some(i), format!("Playlist: {}", p.name))));
+            let items: Vec<_> = options
+                .enumerate()
+                .map(|(k, (value, label))| {
+                    popup_item(("apply-item-choice", k), playlist == value, div().min_w_0().truncate().child(label))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.displays_playlist = value;
+                            this.popup = None;
+                            cx.notify();
+                        }))
+                })
+                .collect();
+            menu_panel("apply-item-list", &self.popup_focus, 320.).children(items)
+        });
+        div().relative().child(select).children(list.map(|list| deferred(list).with_priority(2)))
     }
 
     /// "Apply to displays": picks where the Apply buttons go. Click the pick again to undo it.
     fn apply_card(&self, cx: &mut Context<Self>) -> Div {
+        let subject = self.apply_subject();
         let chosen = self.chosen_screens();
         let go = |id: (&'static str, usize), icon_name: &'static str, label: String, screens: Screens, cx: &mut Context<Self>| {
             let on = chosen == screens;
@@ -189,17 +210,34 @@ impl Shell {
                 buttons.push(go(("apply-group", g), "layers", format!("Stretch: {}", group.label()), Screens::Group(g), cx));
             }
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded_xl()
-            .bg(rgb(theme::card()))
-            .border_1()
-            .border_color(rgb(theme::line()))
-            .child(div().font_weight(FontWeight::BOLD).child("Apply to displays"))
+        let title = match &subject {
+            Some((_, name)) => format!("Apply {name} to displays"),
+            None => "Apply to displays".to_string(),
+        };
+        let apply = subject.map(|(target, _)| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(self.apply_button(target, cx))
+                .child(ghost_button("apply-startup", "monitor", "Start with this at launch").on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.set_startup_choice(target);
+                        cx.notify();
+                    },
+                )))
+        });
+        panel()
+            .child(div().font_weight(FontWeight::BOLD).child(title))
+            .child(div().flex().items_center().gap_3().child("Item").child(self.item_select(cx)))
             .child(div().flex().flex_wrap().items_center().gap_2().children(buttons))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::muted()))
+                    .child("The highlighted choice is where every Apply button goes. Press it again to go back to the target."),
+            )
+            .children(apply)
     }
 
     /// "Display groups": pick monitors, save them, then stretch one wallpaper across them from
@@ -239,15 +277,7 @@ impl Shell {
                     cx.notify();
                 })))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded_xl()
-            .bg(rgb(theme::card()))
-            .border_1()
-            .border_color(rgb(theme::line()))
+        panel()
             .child(div().font_weight(FontWeight::BOLD).child("Display groups"))
             .child(div().text_color(rgb(theme::muted())).child(
                 "Pick two or more monitors and save them as a group. Then use \"Apply to displays\" above to \
@@ -257,93 +287,15 @@ impl Shell {
             .children(saved)
     }
 
-    pub(crate) fn displays_page(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let rows: Vec<Div> = self
-            .displays
-            .iter()
-            .enumerate()
-            .map(|(i, display)| {
-                let open = self.display_open == Some(i);
-                let running = match self.wallpaper_on(&display.name) {
-                    Some(wallpaper) => self.library[wallpaper].title.clone(),
-                    None => "No wallpaper".to_string(),
-                };
-                let scaling = self
-                    .settings
-                    .monitor_scaling
-                    .get(&display.name)
-                    .map_or("default".to_string(), |scaling| scaling.label().to_lowercase());
-                let head = div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
-                    .child(
-                        div()
-                            .size(px(36.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_lg()
-                            .bg(rgb(theme::raised()))
-                            .child(icon("monitor", 16., theme::muted())),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().font_weight(FontWeight::BOLD).child(display.name.clone()))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(theme::muted()))
-                                    .child(format!("{} - {}x{}", display.name, display.width, display.height)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .items_end()
-                            .child(div().max_w(px(260.)).truncate().font_weight(FontWeight::BOLD).child(running))
-                            .child(div().text_xs().text_color(rgb(theme::muted())).child(format!("Scaling: {scaling}"))),
-                    )
-                    .child(
-                        div()
-                            .id(("display-info", i))
-                            .keyboard()
-                            .size(px(28.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(rgb(if open { theme::raised() } else { theme::card() }))
-                            .hover(|style| style.bg(rgb(theme::raised())))
-                            .child(icon("info", 15., theme::muted()))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.display_open = if this.display_open == Some(i) { None } else { Some(i) };
-                                cx.notify();
-                            })),
-                    );
-                div()
-                    .flex()
-                    .flex_col()
-                    .rounded_xl()
-                    .overflow_hidden()
-                    .bg(rgb(theme::card()))
-                    .border_1()
-                    .border_color(rgb(theme::line()))
-                    .child(head)
-                    .children(open.then(|| self.display_details(i, cx)))
-            })
-            .collect();
+    pub(crate) fn displays_page(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let page = f32::from(window.viewport_size().width) - theme::nav_width() - 2. * theme::PAGE_PAD - 2.;
+        let count = self.displays.len().max(1);
+        let columns = (((page + theme::GAP) / (CARD_MIN + theme::GAP)) as usize).clamp(1, count.max(2));
+        let width = (page - (columns - 1) as f32 * theme::GAP) / columns as f32;
+        // Cards follow the monitors from left to right, then top to bottom.
+        let mut order: Vec<usize> = (0..self.displays.len()).collect();
+        order.sort_by_key(|&i| (self.displays[i].x, self.displays[i].y));
+        let cards: Vec<Div> = order.into_iter().map(|i| self.monitor_card(i, width, cx)).collect();
 
         let notice = (!self.displays_real).then(|| {
             div().text_color(rgb(theme::muted())).child(
@@ -351,17 +303,20 @@ impl Shell {
                  Showing a placeholder; Apply is simulated.",
             )
         });
-
-        let layout = div()
-            .flex()
-            .flex_col()
-            .rounded_xl()
-            .overflow_hidden()
-            .bg(rgb(theme::card()))
-            .border_1()
-            .border_color(rgb(theme::line()))
-            .child(div().px_4().pt_3().text_color(rgb(theme::muted())).child("Monitor Layout"))
-            .child(div().flex().justify_center().px_4().py_8().child(self.monitor_map(cx)));
+        let session = div()
+            .px_2()
+            .py_0p5()
+            .rounded_full()
+            .text_xs()
+            .bg(rgb(theme::accent_soft()))
+            .text_color(rgb(theme::accent()))
+            .child(displays::session_name(self.displays_real));
+        let refresh = ghost_button("refresh-displays", "refresh", "Refresh").on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.refresh_displays();
+                cx.notify();
+            },
+        ));
 
         div()
             .id("displays")
@@ -369,43 +324,20 @@ impl Shell {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .p(px(theme::PAGE_PAD))
             .child(
                 div()
                     .flex()
-                    .justify_between()
-                    .items_start()
-                    .gap_3()
-                    .child(heading("Displays", "View wallpapers for each monitor"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_md()
-                                    .text_xs()
-                                    .bg(rgb(theme::raised()))
-                                    .text_color(rgb(theme::muted()))
-                                    .child(displays::session_name(self.displays_real)),
-                            )
-                            .child(ghost_button("refresh-displays", "refresh", "Refresh").on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| {
-                                    this.refresh_displays();
-                                    cx.notify();
-                                },
-                            ))),
-                    ),
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().flex().items_center().gap_2().child(page_title("Displays")).child(session))
+                    .child(refresh),
             )
             .children(notice)
-            .child(layout)
-            .child(self.apply_card(cx))
-            .children((self.displays.len() >= 2).then(|| self.groups_card(cx)))
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child("Display Settings"))
-            .children(rows)
+            .child(div().flex().flex_wrap().flex_none().items_start().gap(px(theme::GAP)).children(cards))
+            .child(self.apply_card(cx).flex_none())
+            .children((self.displays.len() >= 2).then(|| self.groups_card(cx).flex_none()))
     }
 }
