@@ -4,10 +4,10 @@
 
 use std::{
     sync::atomic::{AtomicU8, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use gpui::{Animation, AnimationExt as _, AnyElement, Div, ElementId, IntoElement, Styled, div, prelude::*, px, rgb};
+use gpui::{Animation, AnimationExt as _, AnyElement, Div, ElementId, IntoElement, Styled, Window, div, prelude::*, px, rgb};
 
 use crate::{theme, types::MotionLevel};
 
@@ -67,12 +67,57 @@ pub fn enter<E: Styled + IntoElement + 'static>(element: E, id: impl Into<Elemen
         .into_any_element()
 }
 
-/// A drawer coming in from the right edge it is pinned to (`right_0`).
-pub fn slide_from_right<E: Styled + IntoElement + 'static>(element: E, id: impl Into<ElementId>, width: f32) -> AnyElement {
-    if !full() {
-        return fade(element, id);
+/// How far a drawer is out: 0 is gone, 1 is fully in. It is timed here rather than with `with_animation`
+/// so the panel keeps the same element ids while it leaves, and with them its scroll position.
+#[derive(Default)]
+pub struct Slide {
+    open: bool,
+    from: f32,
+    since: Option<Instant>,
+}
+
+impl Slide {
+    /// Where the drawer is at `now`, heading for `open`, and whether it is still on its way.
+    /// Turning round half way carries on from where it was.
+    pub fn step(&mut self, open: bool, now: Instant, enter: Duration, exit: Duration) -> (f32, bool) {
+        if open != self.open {
+            self.from = self.at(now, enter, exit).0;
+            self.open = open;
+            self.since = Some(now);
+        }
+        self.at(now, enter, exit)
     }
-    element.with_animation(id, timed(1.5), move |element, t| element.right(px(-width * (1. - t)))).into_any_element()
+
+    fn at(&self, now: Instant, enter: Duration, exit: Duration) -> (f32, bool) {
+        let target = if self.open { 1. } else { 0. };
+        let Some(since) = self.since else { return (target, false) };
+        let length = if self.open { enter } else { exit };
+        let t = (now.saturating_duration_since(since).as_secs_f32() / length.as_secs_f32().max(0.001)).min(1.);
+        // Arrives gently, leaves gathering speed.
+        let eased = if self.open { ease_out(t) } else { t.powi(3) };
+        (self.from + (target - self.from) * eased, t < 1.)
+    }
+}
+
+/// Slides a drawer, pinned to the right edge (`right_0`), in or out. `None` once there is nothing left to draw.
+pub fn drawer(element: Div, slide: &mut Slide, open: bool, width: f32, window: &mut Window) -> Option<Div> {
+    let (enter, exit) = match level() {
+        MotionLevel::Full => (duration(1.5), duration(1.)),
+        MotionLevel::Reduced => {
+            let short = duration(0.75).min(Duration::from_millis(150));
+            (short, short)
+        }
+        MotionLevel::Off => (Duration::ZERO, Duration::ZERO),
+    };
+    let (shown, moving) = slide.step(open, Instant::now(), enter, exit);
+    // With motion off there is no frame to wait for.
+    let (shown, moving) = if level() == MotionLevel::Off { (if open { 1. } else { 0. }, false) } else { (shown, moving) };
+    if moving {
+        window.request_animation_frame();
+    } else if !open {
+        return None;
+    }
+    Some(if full() { element.right(px(-width * (1. - shown))) } else { element.opacity(shown) })
 }
 
 /// A wallpaper card arriving with its page, each a little after the one before it.
@@ -119,4 +164,26 @@ pub fn equalizer() -> Div {
         )
         .into_any_element()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawer_slides_out_and_turns_round_where_it_is() {
+        let (start, long) = (Instant::now(), Duration::from_millis(200));
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut slide = Slide::default();
+        assert_eq!(slide.step(false, start, long, long), (0., false));
+        assert_eq!(slide.step(true, start, long, long), (0., true));
+        assert_eq!(slide.step(true, after(200), long, long), (1., false));
+        assert_eq!(slide.step(false, after(300), long, long), (1., true));
+        let (half, moving) = slide.step(false, after(400), long, long);
+        assert!(moving && half > 0. && half < 1.);
+        // Reopened while leaving: no jump.
+        assert_eq!(slide.step(true, after(400), long, long).0, half);
+        assert_eq!(slide.step(false, after(400), long, long).0, half);
+        assert_eq!(slide.step(false, after(600), long, long), (0., false));
+    }
 }

@@ -130,8 +130,6 @@ pub struct Settings {
     pub startup_mode: StartupMode,
     /// The wallpaper or playlist for `StartupMode::Chosen` (see `startup::Pick`).
     pub startup_choice: String,
-    /// Where Apply goes, picked on the Displays page. Empty: the selected monitor.
-    pub apply_mode: String,
     pub theme: ThemeMode,
     pub layout: LayoutMode,
     /// Name of the theme file in use (without ".json"); empty for the built-in look.
@@ -183,7 +181,6 @@ impl Default for Settings {
             minimize_on_startup: false,
             startup_mode: StartupMode::Nothing,
             startup_choice: String::new(),
-            apply_mode: String::new(),
             theme: ThemeMode::System,
             layout: LayoutMode::default(),
             theme_file: String::new(),

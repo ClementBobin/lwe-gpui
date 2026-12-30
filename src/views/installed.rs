@@ -353,12 +353,8 @@ impl Shell {
         let shown = self.shown_wallpapers();
         let shown_keys: Vec<String> = shown.iter().map(|&i| self.library[i].key()).collect();
 
-        // The drawer of the rail layout floats over the grid and takes no room.
-        let details = if self.settings.layout.docks_details() { theme::details_width() } else { 0. };
-        let width = f32::from(window.viewport_size().width)
-            - theme::nav_width()
-            - details
-            - 2. * PAD;
+        // The details drawer floats over the grid, so the cards do not move when it opens.
+        let width = f32::from(window.viewport_size().width) - theme::nav_width() - 2. * PAD;
         let columns = (((width + theme::GAP) / (self.settings.grid_size.min_cell() + theme::GAP)) as usize).max(1);
         // Cards share the row evenly, so there is no ragged gap on the right.
         let side = ((width - (columns - 1) as f32 * theme::GAP) / columns as f32).max(80.);
@@ -369,11 +365,7 @@ impl Shell {
         } else if self.real { "Wallpapers downloaded to your system" } else { "Placeholder wallpapers (no Steam library found)" };
 
         // An open drawer covers the right edge, so the toolbar keeps clear of it.
-        let covered = if !self.settings.layout.docks_details() && self.selected.is_some() {
-            theme::details_width() - PAD
-        } else {
-            0.
-        };
+        let covered = if self.selected.is_some() { theme::details_width() - PAD } else { 0. };
         let search = search_field(
             "installed-search",
             &self.search_focus,

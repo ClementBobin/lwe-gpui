@@ -91,6 +91,19 @@ pub fn ghost_button(id: impl Into<ElementId>, icon_name: &'static str, label: &'
         .child(label)
 }
 
+/// The destructive variant: red on a soft red ground, for what cannot be undone.
+pub fn destructive_button(id: impl Into<ElementId>, icon_name: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
+    base(id)
+        .px_3()
+        .border_1()
+        .border_color(rgb(theme::red_border()))
+        .bg(rgb(theme::red_bg()))
+        .text_color(rgb(theme::red_text()))
+        .hover(|style| style.bg(rgb(theme::red_bg_hover())))
+        .child(icon(icon_name, 15., theme::red_text()))
+        .child(label.into())
+}
+
 /// A square button with only an icon.
 pub fn icon_button(id: impl Into<ElementId>, icon_name: &'static str) -> Stateful<Div> {
     base(id)

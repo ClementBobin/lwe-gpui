@@ -46,6 +46,9 @@ pub struct Shell {
     /// Filters of the Installed screen (the Workshop keeps its own in `workshop.filters`).
     pub(crate) filters: Filters,
     pub(crate) selected: Option<usize>,
+    /// The wallpaper in the details drawer, kept while the drawer slides out.
+    drawer_key: Option<String>,
+    drawer_slide: motion::Slide,
     /// Search text, sort order and sort direction of the Installed screen.
     pub(crate) library_query: String,
     /// The part of `library_query` that has been applied: it follows the typed text after a short pause.
@@ -186,8 +189,6 @@ pub struct Shell {
     pub(crate) property_draft: String,
     /// Set once the window has been asked to tell us when the desktop theme changes.
     pub(crate) appearance_watched: bool,
-    /// Displays page: the playlist chosen to apply instead of the selected wallpaper.
-    pub(crate) displays_playlist: Option<usize>,
     /// Playlists page: the playlist whose Delete button waits for a second press.
     pub(crate) delete_armed: Option<usize>,
     /// Playlists page: the scroll position of each playlist's row of wallpapers.
@@ -260,8 +261,8 @@ pub enum Popup {
     Editor(EditorMenu),
     /// Displays page: the scaling list of one monitor.
     MonitorScaling(usize),
-    /// Displays page: what "Apply to displays" applies.
-    ApplyItem,
+    /// The chevron of an Apply button: where to apply.
+    ApplyTo(ApplyTarget),
 }
 
 /// The drop-downs of the playlist editor.
@@ -327,6 +328,8 @@ impl Shell {
             page: Page::Installed,
             filters: Filters::default(),
             selected: None,
+            drawer_key: None,
+            drawer_slide: Default::default(),
             library_query: String::new(),
             library_applied: String::new(),
             search_epoch: 0,
@@ -409,7 +412,6 @@ impl Shell {
             assets_draft: Settings::load().assets_dir,
             assets_focus: cx.focus_handle(),
             appearance_watched: false,
-            displays_playlist: None,
             delete_armed: None,
             playlist_scrolls: RefCell::new(Vec::new()),
             settings_section: 0,
@@ -1431,28 +1433,6 @@ impl Shell {
         }
     }
 
-    /// Where the Apply buttons go, as picked on the Displays page. A monitor or group that
-    /// is gone falls back to the selected monitor.
-    pub(crate) fn chosen_screens(&self) -> Screens {
-        let options = (0..self.displays.len()).map(Screens::One)
-            .chain([Screens::All, Screens::Stretched])
-            .chain((0..self.settings.display_groups.len()).map(Screens::Group));
-        options.into_iter()
-            .find(|&screens| self.mode_text(screens) == self.settings.apply_mode)
-            .filter(|_| !self.settings.apply_mode.is_empty())
-            .unwrap_or(Screens::Current)
-    }
-
-    pub(crate) fn mode_text(&self, screens: Screens) -> String {
-        match screens {
-            Screens::Current => String::new(),
-            Screens::One(i) => self.displays.get(i).map_or_else(String::new, |d| format!("one:{}", d.name)),
-            Screens::All => "all".into(),
-            Screens::Stretched => "stretch".into(),
-            Screens::Group(g) => self.settings.display_groups.get(g).map_or_else(String::new, |group| format!("group:{}", group.label())),
-        }
-    }
-
     /// The text that stands for a wallpaper or playlist in the settings and `last.json`.
     fn pick_text(&self, target: ApplyTarget) -> Option<String> {
         match target {
@@ -1476,6 +1456,12 @@ impl Shell {
         self.settings.startup_mode = StartupMode::Chosen;
         self.save_settings();
         self.status = "The app will start with this".into();
+    }
+
+    /// Whether this is what the app starts with.
+    pub(crate) fn is_startup_choice(&self, target: ApplyTarget) -> bool {
+        self.settings.startup_mode == StartupMode::Chosen
+            && self.pick_text(target).is_some_and(|pick| pick == self.settings.startup_choice)
     }
 
     /// The name of the chosen startup wallpaper or playlist, if it still exists.
@@ -1803,7 +1789,7 @@ impl Shell {
     /// Runs a tray command. `ShowWindow` and `Quit` are handled by `main`.
     pub(crate) fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
-            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i, self.chosen_screens()),
+            Command::PlayPlaylist(i) if i < self.playlists.len() => self.start_playlist(i, Screens::Current),
             Command::Stop => self.stop(),
             // A step asked for by hand ends the pause.
             Command::Next | Command::Previous => {
@@ -1900,7 +1886,6 @@ impl Shell {
         // These are kept by playlist position, which just shifted.
         self.playlist_scrolls.borrow_mut().clear();
         self.delete_armed = None;
-        self.displays_playlist = None;
         self.save_playlists();
     }
 }
@@ -1950,29 +1935,35 @@ impl Shell {
         )
     }
 
-    /// The details of the selected wallpaper: its own column, or a drawer over the page.
-    fn details_area(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The details of the selected wallpaper: a drawer that slides in over the right of the grid,
+    /// and out again once nothing is selected.
+    fn details_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.page != Page::Installed {
+            self.drawer_slide = Default::default();
+            self.drawer_key = None;
             return None;
         }
-        let docked = self.settings.layout.docks_details();
-        match self.selected {
-            Some(index) if docked => Some(self.details(index, window, cx).into_any_element()),
-            None if docked => Some(self.no_details().into_any_element()),
-            Some(index) => {
-                let drawer = div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .flex()
-                    .occlude()
-                    .shadow_lg()
-                    .child(self.details(index, window, cx));
-                Some(motion::slide_from_right(drawer, "details-drawer", theme::details_width()))
-            }
-            None => None,
+        let open = self.selected.is_some();
+        if let Some(index) = self.selected {
+            self.drawer_key = Some(self.library[index].key());
         }
+        // While it leaves, it still shows the wallpaper it had, unless that one is gone from the library.
+        let key = self.drawer_key.as_ref()?;
+        let index = self.selected.or_else(|| self.library.iter().position(|w| w.key() == *key))?;
+        let drawer = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .flex()
+            .occlude()
+            .shadow_lg()
+            .child(self.details(index, window, cx));
+        let drawer = motion::drawer(drawer, &mut self.drawer_slide, open, theme::details_width(), window);
+        if drawer.is_none() {
+            self.drawer_key = None;
+        }
+        drawer.map(IntoElement::into_any_element)
     }
 
     /// Keeps the focus somewhere useful: on the window at start and when the focused element

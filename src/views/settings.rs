@@ -383,8 +383,8 @@ impl Shell {
             StartupMode::Last => "Starts with what you applied last, on the same monitors.".to_string(),
             StartupMode::Random => "Starts with a random installed wallpaper on every monitor.".to_string(),
             StartupMode::Chosen => match self.startup_choice_name() {
-                Some(name) => format!("Starts with {name} on every monitor. Change it from Displays → Apply to displays."),
-                None => "Nothing chosen yet: open Displays, pick an item in \"Apply to displays\" and press \"Start with this at launch\".".to_string(),
+                Some(name) => format!("Starts with {name} on every monitor. Change it with the power button of a wallpaper or playlist."),
+                None => "Nothing chosen yet: press the power button of a wallpaper or a playlist.".to_string(),
             },
         };
         let tray_label = div().flex().flex_col().child("Enable system tray").children(restart_needed.then(|| {

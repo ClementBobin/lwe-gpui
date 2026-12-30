@@ -188,6 +188,15 @@ pub fn open_in_steam(id: &str) -> Result<(), String> {
     open_steam_page("CommunityFilePage", id)
 }
 
+/// Opens a wallpaper's folder in the desktop's file manager.
+pub fn open_folder(dir: &std::path::Path) -> Result<(), String> {
+    Command::new("xdg-open")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the folder (xdg-open): {error}"))
+}
+
 /// Opens a person's community profile in the Steam client.
 pub fn open_profile(steam_id: &str) -> Result<(), String> {
     open_steam_page("SteamIDPage", steam_id)

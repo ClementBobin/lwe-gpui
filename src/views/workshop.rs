@@ -12,8 +12,8 @@ use crate::{
         AgeRating, DISCOVER_LIMIT, DISCOVER_SECTIONS, DiscoverSection, FilterGroup, KINDS, SectionState,
         WORKSHOP_RESOLUTIONS, WORKSHOP_TAGS, WorkshopItem, WorkshopMode, WorkshopSort, kind_label, normalize,
     },
-    ui::{
-        close_button, edit_text, ghost_button, icon, page_title, picture, pill, primary_button, tag_chips, text_field,
+    ui::{destructive_button, 
+        close_button, edit_text, ghost_button, icon, page_title, picture, primary_button, tag_chips, text_field,
         tinted_button,
     },
     views::{
@@ -438,9 +438,9 @@ impl Shell {
         } else {
             format!("Uninstall {count}")
         };
-        let button = pill(id, "trash", label, false, false)
-            .text_color(rgb(theme::red_text()))
-            .when(armed, |button| button.bg(rgb(theme::red_bg())).border_color(rgb(theme::red_border())));
+        // Once pressed it gets a brighter edge, on top of asking for the second press.
+        let button = destructive_button(id, "trash", label)
+            .when(armed, |button| button.border_2().border_color(rgb(theme::red())));
         button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.press_uninstall(keys.clone(), cx)))
     }
 

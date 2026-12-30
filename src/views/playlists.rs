@@ -164,7 +164,8 @@ impl Shell {
                 )))
         } else {
             actions.child(self.apply_button(ApplyTarget::Playlist(index), cx))
-        };
+        }
+        .child(self.startup_button(ApplyTarget::Playlist(index), cx));
 
         // How far the row can scroll. The row is as wide as the card, which is the page minus
         // the sidebar, the page padding and the card border.

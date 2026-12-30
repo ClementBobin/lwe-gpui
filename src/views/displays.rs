@@ -2,7 +2,7 @@ use crate::ui::keyboard::Keyboard as _;
 use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, Window, deferred, div, prelude::*, px, rgb};
 
 use crate::{
-    app::{ApplyTarget, Popup, Screens, Shell},
+    app::{Popup, Shell},
     system::displays,
     theme,
     types::{Page, Scaling},
@@ -142,106 +142,8 @@ impl Shell {
             .child(actions)
     }
 
-    /// What "Apply to displays" applies: the chosen playlist, else the wallpaper selected on
-    /// Installed, else the one that is playing.
-    fn apply_subject(&self) -> Option<(ApplyTarget, String)> {
-        if let Some(index) = self.displays_playlist.filter(|&i| i < self.playlists.len()) {
-            return Some((ApplyTarget::Playlist(index), self.playlists[index].name.clone()));
-        }
-        let index = self.selected.or(self.active)?;
-        Some((ApplyTarget::Wallpaper(index), self.library.get(index)?.title.to_string()))
-    }
-
-    fn item_select(&self, cx: &mut Context<Self>) -> Div {
-        let open = self.popup == Some(Popup::ApplyItem);
-        let wallpaper = self
-            .selected
-            .or(self.active)
-            .and_then(|i| self.library.get(i))
-            .map_or_else(|| "No wallpaper selected".to_string(), |w| format!("{} (selected wallpaper)", w.title));
-        let playlist = self.displays_playlist.filter(|&i| i < self.playlists.len());
-        let label = playlist.map_or_else(|| wallpaper.clone(), |i| format!("Playlist: {}", self.playlists[i].name));
-        let select = select_box("apply-item", label, 320.).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.popup = if open { None } else { Some(Popup::ApplyItem) };
-            cx.notify();
-        }));
-        let list = open.then(|| {
-            let options = std::iter::once((None, wallpaper))
-                .chain(self.playlists.iter().enumerate().map(|(i, p)| (Some(i), format!("Playlist: {}", p.name))));
-            let items: Vec<_> = options
-                .enumerate()
-                .map(|(k, (value, label))| {
-                    popup_item(("apply-item-choice", k), playlist == value, div().min_w_0().truncate().child(label))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.displays_playlist = value;
-                            this.popup = None;
-                            cx.notify();
-                        }))
-                })
-                .collect();
-            menu_panel("apply-item-list", &self.popup_focus, 320.).children(items)
-        });
-        div().relative().child(select).children(list.map(|list| deferred(list).with_priority(2)))
-    }
-
-    /// "Apply to displays": picks where the Apply buttons go. Click the pick again to undo it.
-    fn apply_card(&self, cx: &mut Context<Self>) -> Div {
-        let subject = self.apply_subject();
-        let chosen = self.chosen_screens();
-        let go = |id: (&'static str, usize), icon_name: &'static str, label: String, screens: Screens, cx: &mut Context<Self>| {
-            let on = chosen == screens;
-            let mode = if on { String::new() } else { self.mode_text(screens) };
-            pill(id, icon_name, label, false, on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.settings.apply_mode = mode.clone();
-                this.save_settings();
-                cx.notify();
-            }))
-        };
-        let mut buttons: Vec<Stateful<Div>> = self
-            .displays
-            .iter()
-            .enumerate()
-            .map(|(i, display)| go(("apply-one", i), "monitor", format!("Only {}", display.name), Screens::One(i), cx))
-            .collect();
-        if self.displays.len() >= 2 {
-            buttons.push(go(("apply-all", 0), "copy", "Clone to all displays".into(), Screens::All, cx));
-            buttons.push(go(("apply-stretch", 0), "layers", "Stretch across all".into(), Screens::Stretched, cx));
-            for (g, group) in self.settings.display_groups.iter().enumerate() {
-                buttons.push(go(("apply-group", g), "layers", format!("Stretch: {}", group.label()), Screens::Group(g), cx));
-            }
-        }
-        let title = match &subject {
-            Some((_, name)) => format!("Apply {name} to displays"),
-            None => "Apply to displays".to_string(),
-        };
-        let apply = subject.map(|(target, _)| {
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(self.apply_button(target, cx))
-                .child(ghost_button("apply-startup", "monitor", "Start with this at launch").on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.set_startup_choice(target);
-                        cx.notify();
-                    },
-                )))
-        });
-        panel()
-            .child(div().font_weight(FontWeight::BOLD).child(title))
-            .child(div().flex().items_center().gap_3().child("Item").child(self.item_select(cx)))
-            .child(div().flex().flex_wrap().items_center().gap_2().children(buttons))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(theme::muted()))
-                    .child("The highlighted choice is where every Apply button goes. Press it again to go back to the target."),
-            )
-            .children(apply)
-    }
-
     /// "Display groups": pick monitors, save them, then stretch one wallpaper across them from
-    /// "Apply to displays".
+    /// the arrow of an Apply button.
     fn groups_card(&self, cx: &mut Context<Self>) -> Div {
         let picks = self.displays.iter().enumerate().map(|(i, display)| {
             let name = display.name.clone();
@@ -280,8 +182,8 @@ impl Shell {
         panel()
             .child(div().font_weight(FontWeight::BOLD).child("Display groups"))
             .child(div().text_color(rgb(theme::muted())).child(
-                "Pick two or more monitors and save them as a group. Then use \"Apply to displays\" above to \
-                 spread one wallpaper across the group. Needs a Wayland session.",
+                "Pick two or more monitors and save them as a group. Then use the arrow next to any Apply button \
+                 to spread one wallpaper across the group. Needs a Wayland session.",
             ))
             .child(div().flex().flex_wrap().items_center().gap_2().children(picks).child(save))
             .children(saved)
@@ -337,7 +239,6 @@ impl Shell {
             )
             .children(notice)
             .child(div().flex().flex_wrap().flex_none().items_start().gap(px(theme::GAP)).children(cards))
-            .child(self.apply_card(cx).flex_none())
             .children((self.displays.len() >= 2).then(|| self.groups_card(cx).flex_none()))
     }
 }

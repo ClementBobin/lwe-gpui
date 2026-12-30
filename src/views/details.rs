@@ -13,7 +13,7 @@ use crate::{
         Compat, Scaling, WallpaperOverride,
         properties::{Kind, Property, bool_text, color_hex, color_text, number_text, parse_color},
     },
-    ui::{artwork, button, close_button, ghost_button, icon, motion, row, row_with, edit_text, stepper, switch, tag_chips, text_field, tooltip},
+    ui::{artwork, button, close_button, icon, motion, row, row_with, edit_text, stepper, switch, tag_chips, text_field, tooltip},
 };
 
 /// A bordered selector button that opens an inline list.
@@ -101,32 +101,8 @@ impl Shell {
             ))
         });
 
-        let open_in_steam = steam::is_item_id(&key).then(|| {
-            let id = key.clone();
-            ghost_button("open-in-steam", "external-link", "Open in Steam")
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.steam_note = match workshop::open_in_steam(&id) {
-                        Ok(()) => "Opened in Steam.".to_string(),
-                        Err(error) => error,
-                    };
-                    cx.notify();
-                }))
-        });
-
         // Placeholder wallpapers have no folder, so they get no Uninstall button.
-        let uninstall = wallpaper.dir.is_some().then(|| self.uninstall_button("uninstall", vec![key.clone()], cx));
-
-        // Hide (or show again): the wallpaper leaves the grid and the random picks, nothing is deleted.
-        let is_hidden = self.hidden.contains(&key);
-        let hide = ghost_button("hide", if is_hidden { "eye" } else { "eye-off" }, if is_hidden { "Show again" } else { "Hide" })
-            .tooltip(tooltip(if is_hidden { "Show again" } else { "Hide from the library" }))
-            .on_click(cx.listener({
-                let key = key.clone();
-                move |this, _: &ClickEvent, _, cx| {
-                    this.set_hidden_for(vec![key.clone()], !is_hidden);
-                    cx.notify();
-                }
-            }));
+        let uninstall = wallpaper.dir.is_some().then(|| self.uninstall_button("uninstall", vec![key.clone()], cx).w_full());
 
         // Apply and Stop.
         let apply_row = div()
@@ -158,7 +134,12 @@ impl Shell {
                         cx.notify();
                     })),
             );
-        let actions = div().flex().flex_wrap().gap_2().child(hide).children(open_in_steam).children(uninstall);
+        let actions = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(uninstall)
+            .child(self.icon_actions(index, &key, cx));
 
         // Type / Resolution / Size.
         let mut kind = wallpaper.kind.clone();
@@ -210,6 +191,77 @@ impl Shell {
         card::panel("details-panel", header, content, close, &self.details_focus, &self.details_scroll)
     }
 
+    /// Hide, Open in Steam, Open folder and Apply at startup: icons in one row, named by tooltips.
+    /// One that does not apply to this wallpaper is dimmed, so the others keep their place.
+    fn icon_actions(&self, index: usize, key: &str, cx: &mut Context<Self>) -> Div {
+        let plain = |id: &'static str, icon_name: &'static str, tip: &'static str| {
+            div()
+                .id(id)
+                .keyboard()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .h(px(32.))
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(theme::line()))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::raised())))
+                .child(icon(icon_name, 16., theme::fg()))
+                .tooltip(tooltip(tip))
+        };
+        let off = |id: &'static str, icon_name: &'static str, tip: &'static str| {
+            plain(id, icon_name, tip).opacity(0.35).cursor_default()
+        };
+
+        // Hide (or show again): the wallpaper leaves the grid and the random picks, nothing is deleted.
+        let is_hidden = self.hidden.contains(key);
+        let hide = plain(
+            "hide",
+            if is_hidden { "eye" } else { "eye-off" },
+            if is_hidden { "Show again" } else { "Hide from the library" },
+        )
+        .on_click(cx.listener({
+            let key = key.to_string();
+            move |this, _: &ClickEvent, _, cx| {
+                this.set_hidden_for(vec![key.clone()], !is_hidden);
+                cx.notify();
+            }
+        }));
+
+        let in_steam = if steam::is_item_id(key) {
+            let id = key.to_string();
+            plain("open-in-steam", "external-link", "Open in Steam").on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.steam_note = match workshop::open_in_steam(&id) {
+                        Ok(()) => "Opened in Steam.".to_string(),
+                        Err(error) => error,
+                    };
+                    cx.notify();
+                },
+            ))
+        } else {
+            off("open-in-steam", "external-link", "Not a Steam Workshop wallpaper")
+        };
+
+        let folder = match self.library[index].dir.clone() {
+            Some(dir) => plain("open-folder", "folder", "Open folder").on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    if let Err(error) = workshop::open_folder(&dir) {
+                        this.steam_note = error;
+                    }
+                    cx.notify();
+                },
+            )),
+            None => off("open-folder", "folder", "This wallpaper has no folder"),
+        };
+
+        let at_start = self.startup_button(ApplyTarget::Wallpaper(index), cx).flex_1();
+
+        div().flex().gap_2().child(hide).child(in_steam).child(folder).child(at_start)
+    }
+
     /// Info, Settings and Properties, with a line that slides under the open one.
     fn details_tabs(&self, cx: &mut Context<Self>) -> Div {
         let width = (theme::details_width() - 33.) / 3.;
@@ -255,25 +307,6 @@ impl Shell {
                 at(self.details_tab),
                 |line, x| line.left(px(x)),
             ))
-    }
-
-    /// The docked panel when no wallpaper is picked.
-    pub(crate) fn no_details(&self) -> Div {
-        div()
-            .w(px(theme::details_width()))
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .bg(rgb(theme::card()))
-            .border_l_1()
-            .border_color(rgb(theme::line()))
-            .text_color(rgb(theme::muted()))
-            .child(icon("images", 28., theme::muted()))
-            .child("Pick a wallpaper to see its details")
     }
 
     /// The Compatibility row: a status selector and, for automatic results, what was found.

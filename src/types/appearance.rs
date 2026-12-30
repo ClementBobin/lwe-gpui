@@ -8,12 +8,12 @@ use super::custom_theme::Sizes;
 #[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutMode {
-    /// Labelled sidebar, details docked on the right.
+    /// Labelled sidebar.
     #[default]
     Sidebar,
-    /// Narrow icon rail, details in a drawer over the grid.
+    /// Narrow icon rail.
     Rail,
-    /// Tabs on top, floating playback dock, details docked on the right.
+    /// Tabs on top, floating playback dock.
     Tabs,
 }
 
@@ -30,9 +30,9 @@ impl LayoutMode {
 
     pub fn description(self) -> &'static str {
         match self {
-            LayoutMode::Sidebar => "Labelled sidebar, details always on the right.",
+            LayoutMode::Sidebar => "Labelled sidebar, details slide in when you pick a wallpaper.",
             LayoutMode::Rail => "Slim icon bar, details slide in when you pick a wallpaper.",
-            LayoutMode::Tabs => "Tabs on top, floating playback dock, details on the right.",
+            LayoutMode::Tabs => "Tabs on top, floating playback dock, details slide in.",
         }
     }
 
@@ -44,10 +44,6 @@ impl LayoutMode {
         }
     }
 
-    /// Whether the details panel takes its own column (else it floats over the page).
-    pub fn docks_details(self) -> bool {
-        self != LayoutMode::Rail
-    }
 }
 
 /// The "Animations" setting.

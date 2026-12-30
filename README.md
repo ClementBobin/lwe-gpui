@@ -106,9 +106,9 @@ horizontal and vertical fade. To add one, add a `Transition` variant and describ
 
 ## Stretching across monitors
 
-Displays > Apply to displays > **Stretch across all** runs one `linux-wallpaperengine --screen-span A,B,...`
+The arrow next to an **Apply** button has **Stretch across all**, which runs one `linux-wallpaperengine --screen-span A,B,...`
 process, so a single wallpaper covers several monitors. On the Displays page you can save a **display
-group** (two or more monitors); every group then has its own "Stretch: ..." button in Apply to displays.
+group** (two or more monitors); every group then has its own "Stretch: ..." line under that arrow.
 Applying something else to one monitor of a stretched wallpaper ends the stretch for it, and Stop on
 one of them stops all of them. The span uses the scaling of its first monitor. The renderer needs
 `xdg-output` for this, so it works on Wayland only. Playlists are not stretched.
@@ -190,9 +190,9 @@ panels have one; GNOME needs the AppIndicator extension. Without one, closing th
 
 While a wallpaper plays, the app reads what the renderer prints. Errors set or worsen its compatibility result at once. A wallpaper that has run for 30 seconds without printing any error, and has no result yet, is marked **Perfect** (not while paused). A result you set by hand is never changed, and results only get worse this way: use **Rescan all** to test again.
 
-## Apply and the Displays page
+## Apply and startup
 
-The **Apply** button of a wallpaper or playlist only applies to the current monitor (the one picked on the Displays page). The other ways are in **Displays → Apply to displays**: only one chosen monitor, clone to all displays, stretch across all, stretch across a saved group, and "Start with this at launch". It applies the wallpaper selected on the Installed page, or a playlist you pick there.
+The **Apply** button of a wallpaper or playlist applies to the current monitor (the one picked on the Displays page). The arrow next to it lists the other places: one chosen monitor, clone to all displays, stretch across all, or stretch across a saved group. The power button makes the app start with that wallpaper or playlist.
 
 ## Layouts and animations
 
