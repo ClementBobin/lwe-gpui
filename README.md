@@ -9,17 +9,59 @@ dev                 # cargo run
 
 With direnv, `direnv allow` enters the shell automatically.
 
-## Try it with Nix
+## Nix / NixOS (flakes)
+
+x86_64 Linux only, with flakes enabled. Nix compiles the app from source the first time.
+`linux-wallpaperengine` comes with it; one already on your PATH is used instead. On a distro
+other than NixOS, run it through nixGL if the GPU driver is not found.
+
+Run it without installing:
 
 ```sh
 nix run github:ClementBobin/lwe-gpui
 ```
 
-This builds the app and runs it without installing it (x86_64 Linux, flakes enabled). The first
-run compiles from source. `linux-wallpaperengine` is included; one already on your PATH is used
-instead. On another distro than NixOS, run it through nixGL if the GPU driver is not found.
-Leave "Launch on startup" off for a temporary run: Nix garbage collection removes the build it
-points to.
+Leave "Launch on startup" off for such a run: Nix garbage collection removes the build it points to.
+
+To install it, add the flake as an input:
+
+```nix
+# flake.nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    lwe-gpui.url = "github:ClementBobin/lwe-gpui";
+  };
+
+  # Pass `inputs` to your modules: `specialArgs = { inherit inputs; };` in nixosSystem,
+  # `extraSpecialArgs = { inherit inputs; };` in Home Manager.
+  outputs = inputs: { /* your system outputs */ };
+}
+```
+
+Then add the package, in a NixOS module:
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  environment.systemPackages = [
+    inputs.lwe-gpui.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+or in a Home Manager module:
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  home.packages = [
+    inputs.lwe-gpui.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+`nix flake update lwe-gpui` gets a newer version.
 
 ## Releases
 
