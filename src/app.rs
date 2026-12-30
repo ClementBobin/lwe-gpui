@@ -285,6 +285,7 @@ pub enum SettingMenu {
     Scaling,
     Theme,
     Startup,
+    Grid,
 }
 
 /// Which way to move in a rotating playlist.

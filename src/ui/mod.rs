@@ -16,6 +16,6 @@ pub use button::{button, close_button, danger_button, ghost_button, icon_button,
 pub use icon::icon;
 pub use popup::{color_dot, menu_panel, popup_item, popup_label, popup_rule, tooltip};
 pub use slider::{slider, stepper};
-pub use form::{row, row_with, switch};
+pub use form::{checkbox, row, row_with, switch};
 pub use text::{fact_icon, page_title, tag_chips};
 pub use text_input::{edit_text, search_field, text_field};

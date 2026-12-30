@@ -1,12 +1,12 @@
 //! Choosing a theme file in Settings.
 
-use gpui::{ClickEvent, Context, Div, div, prelude::*, rgb};
+use gpui::{px, ClickEvent, Context, Div, div, prelude::*, rgb};
 
 use crate::{
     app::Shell,
     system::themes,
     theme,
-    ui::{button, ghost_button, row_with},
+    ui::{button, ghost_button},
 };
 
 impl Shell {
@@ -64,9 +64,12 @@ impl Shell {
         div()
             .flex()
             .flex_col()
-            .justify_center()
             .gap_2()
-            .child(row_with("Theme file", div().flex().flex_wrap().justify_end().gap_1().children(choices)))
+            .pt(px(10.))
+            .border_t_1()
+            .border_color(rgb(theme::line()))
+            .child(Self::group_title("palette", "Theme file"))
+            .child(div().flex().flex_wrap().gap_1().children(choices))
             .child(div().flex().flex_wrap().gap_1().children(example).child(reload))
             .child(note.text_xs())
     }

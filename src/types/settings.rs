@@ -79,11 +79,11 @@ impl GridSize {
         }
     }
 
-    pub fn icon(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            GridSize::Small => "grid-3x3",
-            GridSize::Medium => "grid-2x2",
-            GridSize::Large => "square",
+            GridSize::Small => "Small",
+            GridSize::Medium => "Medium",
+            GridSize::Large => "Large",
         }
     }
 }

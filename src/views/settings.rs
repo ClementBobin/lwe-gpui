@@ -6,14 +6,24 @@ use crate::{
     theme,
     types::{Compat, GridSize, LayoutMode, MAX_SCAN_WORKERS, MotionMode, Page, Scaling, Settings, ThemeMode, parse_size, startup::StartupMode},
     ui::{
-        button, edit_text, ghost_button, icon, icon_button, page_title, popup_item, row, row_with, switch, text_field,
+        button, checkbox, edit_text, ghost_button, icon, icon_button, page_title, popup_item, primary_button, row, row_with, text_field,
     },
 };
 
 const FPS_CHOICES: [u32; 4] = [30, 60, 90, 144];
 
 /// Width of the list of sections on the left.
-const NAV_W: f32 = 190.;
+const NAV_W: f32 = 210.;
+/// The widest the page gets; beyond it, it sits in the middle of the window.
+const PAGE_W: f32 = 1500.;
+/// Below this much room, the sections move above the card.
+const COMPACT_BELOW: f32 = 760.;
+/// A card at least this wide lays its settings out in two columns.
+const TWO_COLUMNS_FROM: f32 = 900.;
+/// Space on each side of the line between the two columns.
+const COLUMN_PAD: f32 = 20.;
+/// Rows that keep the whole width of the card, by the words the search finds them with.
+const WIDE_ROWS: [&str; 6] = ["theme file", "layout sidebar", "animations motion", "assets folder", "scan all", "system tray"];
 
 /// The sections of the page, in the order of the list.
 const SECTIONS: [&str; 6] = [
@@ -24,6 +34,9 @@ const SECTIONS: [&str; 6] = [
     "Compatibility",
     "Shortcuts",
 ];
+
+/// The icon of each section in the list.
+const SECTION_ICONS: [&str; 6] = ["play", "volume-2", "star", "folder", "check", "terminal"];
 
 /// A row of a section, with the words (in lower case) the settings search finds it by.
 type Row = (&'static str, Div);
@@ -83,7 +96,7 @@ impl Shell {
         then: Option<fn(&mut Shell)>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        switch(id, on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        checkbox(id, on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             let value = field(&mut this.settings);
             *value = !*value;
             if let Some(then) = then {
@@ -122,12 +135,12 @@ impl Shell {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(30.))
+            .h(px(38.))
             .px_3()
             .rounded_lg()
             .border_1()
             .border_color(rgb(if open { theme::accent() } else { theme::line() }))
-            .bg(rgb(theme::bg()))
+            .bg(rgb(theme::raised()))
             .cursor_pointer()
             .hover(|style| style.bg(rgb(theme::raised())))
             .child(label)
@@ -159,7 +172,7 @@ impl Shell {
                     .track_focus(&self.popup_focus)
                     .tab_group()
                     .absolute()
-                    .top_9()
+                    .top_10()
                     .right_0()
                     .min_w(px(150.))
                     .whitespace_nowrap()
@@ -179,34 +192,11 @@ impl Shell {
         div().relative().child(button).children(list)
     }
 
-    /// The three icon buttons of "Grid size".
-    fn grid_size_choice(&self, cx: &mut Context<Self>) -> Div {
-        div().flex().gap_1().children(GridSize::ALL.iter().enumerate().map(|(i, &size)| {
-            let on = self.settings.grid_size == size;
-            div()
-                .id(("grid-size", i))
-                .keyboard()
-                .size(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .cursor_pointer()
-                .bg(rgb(if on { theme::raised() } else { theme::card() }))
-                .hover(|style| style.bg(rgb(theme::raised())))
-                .child(icon(size.icon(), 15., if on { theme::fg() } else { theme::muted() }))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.settings.grid_size = size;
-                    this.save_settings();
-                    cx.notify();
-                }))
-        }))
-    }
-
-    /// A row of exclusive choices, with a line under it saying what the picked one does.
+    /// A titled group at the bottom of a card: a row of exclusive choices and what the picked one does.
     fn segmented(
         &self,
         id: &'static str,
+        icon_name: &'static str,
         title: &'static str,
         labels: Vec<&'static str>,
         current: usize,
@@ -215,7 +205,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let choices = labels.into_iter().enumerate().map(|(i, label)| {
-            button((id, i), label, i == current).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            button((id, i), label, i == current).h(px(40.)).px_4().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 pick(&mut this.settings, i);
                 this.save_settings();
                 cx.notify();
@@ -224,10 +214,23 @@ impl Shell {
         div()
             .flex()
             .flex_col()
-            .justify_center()
             .gap_2()
-            .child(row_with(title, div().flex().flex_wrap().gap_1().children(choices)))
+            .pt(px(10.))
+            .border_t_1()
+            .border_color(rgb(theme::line()))
+            .child(Self::group_title(icon_name, title))
+            .child(div().flex().flex_wrap().gap(px(6.)).children(choices))
             .child(div().text_xs().text_color(rgb(theme::muted())).child(note))
+    }
+
+    pub(crate) fn group_title(icon_name: &'static str, title: &'static str) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .font_weight(FontWeight::BOLD)
+            .child(icon(icon_name, 16., theme::fg()))
+            .child(title)
     }
 
     fn volume_control(&self, cx: &mut Context<Self>) -> Div {
@@ -240,7 +243,7 @@ impl Shell {
     }
 
     /// The summary line of the compatibility card: counts by result, or the scan's progress.
-    fn compat_summary(&self, cx: &mut Context<Self>) -> Div {
+    fn compat_summary(&self) -> Div {
         let statuses: Vec<Compat> = self
             .library
             .iter()
@@ -274,35 +277,18 @@ impl Shell {
                 .child(chip("circle-x", Compat::Broken))
                 .child(div().text_color(rgb(theme::muted())).child(format!("{} tested", statuses.len())))
         };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .rounded_lg()
-            .bg(rgb(theme::bg()))
-            .child(text)
-            .child(
-                div()
-                    .id("open-logs")
-                    .keyboard()
-                    .p_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::raised())))
-                    .child(icon("file-text", 14., theme::muted()))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.show_logs = !this.show_logs;
-                        cx.notify();
-                    })),
-            )
+        div().px_3().py(px(10.)).rounded_lg().bg(rgb(theme::raised())).child(text)
     }
 
     /// "Assets folder": where Wallpaper Engine's `assets` are, when the renderer cannot find them.
     fn assets_row(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let field = text_field("assets-dir", &self.assets_focus, &self.assets_draft, "Automatic", 220., window)
+        let field = text_field("assets-dir", &self.assets_focus, &self.assets_draft, "Automatic (or drop a folder here)", 220., window)
+            .flex_1()
+            .min_w(px(160.))
+            .h(px(38.))
+            .flex()
+            .items_center()
+            .bg(rgb(theme::raised()))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter" {
                     this.commit_assets();
@@ -311,23 +297,12 @@ impl Shell {
                 }
                 cx.notify();
             }));
-        let save = div()
-            .id("assets-dir-save")
-            .keyboard()
-            .size(px(32.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(theme::line()))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::raised())))
-            .child(icon("check", 15., theme::muted()))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+        let save = ghost_button("assets-dir-save", "save", "Save").h(px(38.)).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
                 this.commit_assets();
                 cx.notify();
-            }));
+            },
+        ));
         let note = if self.settings.assets_dir.trim().is_empty() {
             "Leave empty: the renderer finds the assets of the Steam install by itself. Only fill this in when it reports \
              \"Cannot find a valid assets folder\". You can drop the folder here from your file manager."
@@ -354,10 +329,8 @@ impl Shell {
                 }
                 cx.notify();
             }))
-            .child(row_with(
-                div().child("Assets folder"),
-                div().flex().items_center().gap_2().child(field).child(save),
-            ))
+            .child("Assets folder")
+            .child(div().flex().items_center().gap_2().child(field).child(save))
             .child(div().text_xs().text_color(rgb(theme::muted())).child(note))
     }
 
@@ -509,13 +482,29 @@ impl Shell {
             |s, i| s.theme = ThemeMode::ALL[i],
             cx,
         );
+        let grid_select = self.setting_select(
+            "grid-select",
+            SettingMenu::Grid,
+            s.grid_size.label().to_string(),
+            GridSize::ALL.iter().map(|size| size.label().to_string()).collect(),
+            GridSize::ALL.iter().position(|&size| size == s.grid_size).unwrap_or(usize::MAX),
+            |s, i| s.grid_size = GridSize::ALL[i],
+            cx,
+        );
         vec![
-            ("theme light or dark system colors", row("Light or dark", theme_select)),
+            ("theme light or dark system colors", row("Theme", theme_select)),
+            ("grid size cards", row("Grid size", grid_select)),
+            ("show compatibility dot", self.toggle("Show compatibility dot", s.show_compat_dot, |s| &mut s.show_compat_dot, cx)),
+            ("animate gif previews", self.toggle("Animate GIF previews", s.animate_previews, |s| &mut s.animate_previews, cx)),
+            ("notify playlist wallpaper titles notification", self.toggle("Notify playlist wallpaper titles", s.notify_playlist, |s| &mut s.notify_playlist, cx)),
+            ("show status bar", self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx)),
+            ("background gradient", self.toggle("Background gradient", s.background_gradient, |s| &mut s.background_gradient, cx)),
             ("theme file colors sizes custom", self.theme_file_row(cx)),
             (
                 "layout sidebar icon rail top tabs",
                 self.segmented(
                     "layout",
+                    "layers",
                     "Layout",
                     LayoutMode::ALL.iter().map(|layout| layout.label()).collect(),
                     LayoutMode::ALL.iter().position(|&layout| layout == s.layout).unwrap_or(0),
@@ -524,16 +513,11 @@ impl Shell {
                     cx,
                 ),
             ),
-            ("grid size cards", row("Grid size", self.grid_size_choice(cx))),
-            ("show compatibility dot", self.toggle("Show compatibility dot", s.show_compat_dot, |s| &mut s.show_compat_dot, cx)),
-            ("animate gif previews", self.toggle("Animate GIF previews", s.animate_previews, |s| &mut s.animate_previews, cx)),
-            ("notify playlist wallpaper titles notification", self.toggle("Notify playlist wallpaper titles", s.notify_playlist, |s| &mut s.notify_playlist, cx)),
-            ("show status bar", self.toggle("Show status bar", s.show_status_bar, |s| &mut s.show_status_bar, cx)),
-            ("background gradient", self.toggle("Background gradient", s.background_gradient, |s| &mut s.background_gradient, cx)),
             (
                 "animations motion reduced off",
                 self.segmented(
                     "motion",
+                    "activity",
                     "Animations",
                     MotionMode::ALL.iter().map(|motion| motion.label()).collect(),
                     MotionMode::ALL.iter().position(|&motion| motion == s.motion).unwrap_or(0),
@@ -546,7 +530,7 @@ impl Shell {
     }
 
     fn library_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Row> {
-        let show = ghost_button("show-hidden", "eye", "Show").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+        let show = ghost_button("show-hidden", "eye-off", "Show").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.show_hidden(true);
             this.page = Page::Installed;
             this.popup = None;
@@ -560,48 +544,40 @@ impl Shell {
 
     fn compatibility_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Row> {
         let s = &self.settings;
-        let action = if self.scan.is_some() {
-            div().child(ghost_button("stop-scan", "square", "Stop scan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+        let scanning = self.scan.is_some();
+        let mut start = primary_button("scan-new", Some("search"), "Scan");
+        let mut rescan = ghost_button("rescan-all", "refresh", "Rescan all");
+        let mut stop = ghost_button("stop-scan", "square", "Stop scan");
+        // What cannot be pressed right now is dimmed.
+        if scanning {
+            start = start.opacity(0.4);
+            rescan = rescan.opacity(0.4);
+            stop = stop.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.stop_scan();
                 cx.notify();
-            })))
+            }));
         } else {
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap_2()
-                .child(ghost_button("scan-new", "scan", "Scan").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.start_scan(false);
-                    cx.notify();
-                })))
-                .child(ghost_button("rescan-all", "refresh", "Rescan all").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.start_scan(true);
-                    cx.notify();
-                })))
-        };
+            start = start.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.start_scan(false);
+                cx.notify();
+            }));
+            rescan = rescan.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.start_scan(true);
+                cx.notify();
+            }));
+            stop = stop.opacity(0.4);
+        }
+        let logs = ghost_button("open-logs", "terminal", "Open logs").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.show_logs = !this.show_logs;
+            cx.notify();
+        }));
         let scan = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child("Scan all wallpapers")
-                            .child(div().text_xs().text_color(rgb(theme::muted())).child("Test each wallpaper for compatibility issues")),
-                    )
-                    .child(action),
-            )
-            .child(self.compat_summary(cx));
+            .child(div().flex().flex_wrap().gap_2().child(start).child(rescan).child(stop).child(logs))
+            .child(div().text_xs().text_color(rgb(theme::muted())).child("Test each wallpaper for compatibility issues"))
+            .child(self.compat_summary());
 
         let workers = s.scan_workers;
         let step = |id: &'static str, icon_name: &'static str, delta: isize, cx: &mut Context<Self>| {
@@ -639,7 +615,11 @@ impl Shell {
                  everything again. Results you set by hand are never replaced.",
             ));
 
-        let field = text_field("window-size", &self.window_size_focus, &self.window_size_draft, "1920x1080", 110., window)
+        let field = text_field("window-size", &self.window_size_focus, &self.window_size_draft, "1920x1080", 140., window)
+            .h(px(38.))
+            .flex()
+            .items_center()
+            .bg(rgb(theme::raised()))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter" {
                     this.commit_window_size();
@@ -682,7 +662,7 @@ impl Shell {
         ]
         .into_iter()
         .map(|(what, keys)| {
-            let keys = div().px_2().py_0p5().rounded_md().text_xs().bg(rgb(theme::raised())).child(keys);
+            let keys = div().font_family("monospace").child(keys);
             ("shortcuts keyboard keys", row(what, keys))
         })
         .collect()
@@ -700,24 +680,65 @@ impl Shell {
     }
 
     /// The card of one section.
-    fn section_card(title: &'static str, rows: Vec<Row>) -> Div {
+    fn section_card(title: &'static str, rows: Vec<Row>, width: f32) -> Div {
+        let title = if title == "Shortcuts" { "Keyboard shortcuts" } else { title };
+        // The room inside the padding and the border, halved when there is enough for two columns.
+        let inner = width - 34.;
+        let two = width >= TWO_COLUMNS_FROM;
+        // Whether the next half-width row lands on the right. A wide row starts over on the left.
+        let mut right = false;
+        let cells: Vec<Div> = rows
+            .into_iter()
+            .map(|(words, row)| {
+                let wide = !two || WIDE_ROWS.iter().any(|start| words.starts_with(start));
+                // The line between the columns belongs to the cell, so a dimmed row does not dim it.
+                let cell = div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .py(px(5.))
+                    .w(px(if wide { inner } else { inner / 2. }))
+                    .child(row.min_h(px(32.)));
+                if wide {
+                    right = false;
+                    return cell;
+                }
+                let on_right = right;
+                right = !right;
+                if on_right {
+                    cell.pl(px(COLUMN_PAD))
+                } else {
+                    cell.pr(px(COLUMN_PAD)).border_r_1().border_color(rgb(theme::line()))
+                }
+            })
+            .collect();
         div()
             .flex()
             .flex_col()
             .flex_none()
+            .gap(px(10.))
+            .p_4()
+            .w_full()
             .rounded_xl()
             .bg(rgb(theme::card()))
             .border_1()
             .border_color(rgb(theme::line()))
-            .child(div().px_4().py_3().text_base().font_weight(FontWeight::BOLD).child(title))
-            .children(rows.into_iter().map(|(_, row)| {
-                row.px_4().py_2().min_h(px(44.)).border_t_1().border_color(rgb(theme::line()))
-            }))
+            .child(div().text_base().font_weight(FontWeight::BOLD).child(title))
+            .child(div().flex().flex_wrap().children(cells))
     }
 
     pub(crate) fn settings_page(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let query = self.settings_query.trim().to_lowercase();
+        let page = (f32::from(window.viewport_size().width) - theme::nav_width() - 40.).min(PAGE_W);
+        let compact = page < COMPACT_BELOW;
+        let card = if compact { page } else { page - NAV_W - theme::GAP };
         let search = text_field("settings-search", &self.settings_focus, &self.settings_query, "Search settings", 260., window)
+            .flex_1()
+            .min_w_0()
+            .h(px(38.))
+            .flex()
+            .items_center()
+            .bg(rgb(theme::raised()))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if edit_text(&mut this.settings_query, event, 40) {
                     this.popup = None;
@@ -732,27 +753,36 @@ impl Shell {
         ));
         let header = div()
             .flex()
+            .flex_wrap()
             .flex_none()
             .items_center()
             .gap_2()
-            .child(div().flex_1().child(page_title("Settings")))
+            .child(page_title("Settings"))
             .child(search)
             .child(reset);
 
-        let nav = div().w(px(NAV_W)).flex_none().flex().flex_col().gap_1().children(SECTIONS.iter().enumerate().map(|(i, &label)| {
+        let nav = div()
+            .flex()
+            .flex_none()
+            .gap_1()
+            .map(|nav| if compact { nav.flex_row().flex_wrap() } else { nav.flex_col().w(px(NAV_W)) })
+            .children(SECTIONS.iter().enumerate().map(|(i, &label)| {
             // While searching, every section is listed, so none is marked.
             let on = query.is_empty() && self.settings_section == i;
             div()
                 .id(("settings-section", i))
                 .keyboard()
-                .h(px(36.))
+                .h(px(40.))
                 .px_3()
                 .flex()
                 .items_center()
+                .gap_2()
+                .whitespace_nowrap()
                 .rounded_lg()
                 .cursor_pointer()
                 .when(on, |item| item.bg(rgb(theme::accent_soft())).text_color(rgb(theme::accent())))
                 .hover(|style| style.bg(rgb(theme::raised())))
+                .child(icon(SECTION_ICONS[i], 16., if on { theme::accent() } else { theme::fg() }))
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.settings_section = i;
@@ -765,13 +795,13 @@ impl Shell {
 
         let cards: Vec<Div> = if query.is_empty() {
             let section = self.settings_section.min(SECTIONS.len() - 1);
-            vec![Self::section_card(SECTIONS[section], self.section_rows(section, window, cx))]
+            vec![Self::section_card(SECTIONS[section], self.section_rows(section, window, cx), card)]
         } else {
             (0..SECTIONS.len())
                 .filter_map(|section| {
                     let mut rows = self.section_rows(section, window, cx);
                     rows.retain(|(words, _)| words.contains(&query));
-                    (!rows.is_empty()).then(|| Self::section_card(SECTIONS[section], rows))
+                    (!rows.is_empty()).then(|| Self::section_card(SECTIONS[section], rows, card))
                 })
                 .collect()
         };
@@ -784,7 +814,7 @@ impl Shell {
             .id("settings-content")
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll)
             .flex()
@@ -800,8 +830,20 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_3()
-            .p(px(theme::PAGE_PAD))
+            .p_5()
+            .w_full()
+            .max_w(px(PAGE_W + 40.))
+            .mx_auto()
             .child(header)
-            .child(div().flex_1().min_h_0().flex().gap(px(theme::GAP)).child(nav).child(content))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(compact, |body| body.flex_col())
+                    .gap(px(theme::GAP))
+                    .child(nav)
+                    .child(content),
+            )
     }
 }

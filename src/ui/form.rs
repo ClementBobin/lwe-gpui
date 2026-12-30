@@ -1,7 +1,7 @@
 use crate::ui::keyboard::Keyboard as _;
 use gpui::{hsla, Div, ElementId, IntoElement, Stateful, div, prelude::*, px, rgb};
 
-use crate::theme;
+use crate::{theme, ui::icon};
 
 /// A label on the left and a control on the right.
 pub fn row(label: &'static str, control: impl IntoElement) -> Div {
@@ -41,4 +41,21 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         track = track.justify_end();
     }
     track.child(knob)
+}
+
+/// A tick box. Add `.on_click` to use it.
+pub fn checkbox(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .keyboard_outline()
+        .size(px(20.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .border_2()
+        .border_color(rgb(if on { theme::accent() } else { theme::muted() }))
+        .when(on, |tick| tick.bg(rgb(theme::accent())).child(icon("check", 13., theme::accent_fg())))
+        .cursor_pointer()
 }
