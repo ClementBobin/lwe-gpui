@@ -7,8 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::assets::APP_ICON as ICON;
+
 const ENTRY: &str = include_str!("../../assets/lwe-gpui.desktop");
-const ICON: &str = include_str!("../../assets/lwe-gpui.svg");
 const ENTRY_PATH: &str = "applications/lwe-gpui.desktop";
 const ICON_PATH: &str = "icons/hicolor/scalable/apps/lwe-gpui.svg";
 /// Marks the entry as written by the app, so one you wrote yourself is never touched.

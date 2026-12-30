@@ -16,6 +16,12 @@ The app adds itself to your application menu as **Linux Wallpaper Engine** the f
 program you last started. It leaves an entry you wrote yourself alone. With Nix, the package
 installs the entry instead.
 
+## The app icon
+
+`assets/lwe-gpui.svg` is the only copy. The sidebar logo, the tray icon and the application menu
+entry all come from it: change the file and build again. Keep it square, with any text turned
+into paths. Your desktop may keep showing the old menu icon until you log in again.
+
 ## One app at a time
 
 Starting the app while it is already running, also when it sits in the tray, closes the previous one

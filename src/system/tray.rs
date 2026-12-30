@@ -4,11 +4,13 @@
 
 use async_channel::Sender;
 use ksni::{
+    Icon,
     MenuItem,
     blocking::{Handle, TrayMethods},
     menu::{CheckmarkItem, StandardItem, SubMenu},
 };
 
+use crate::assets::APP_ICON;
 use crate::types::Command;
 
 /// What the menu needs to know. The app pushes a new copy when it changes.
@@ -60,8 +62,10 @@ impl ksni::Tray for LweTray {
         "Wallpaper Engine".into()
     }
 
-    fn icon_name(&self) -> String {
-        "preferences-desktop-wallpaper".into()
+    /// The app's icon as pixels. There is no `icon_name`: a host would prefer a theme icon by
+    /// that name, which may be an older copy.
+    fn icon_pixmap(&self) -> Vec<Icon> {
+        [22, 32, 48, 64].into_iter().filter_map(app_icon).collect()
     }
 
     /// Left click opens the window.
@@ -137,6 +141,23 @@ impl ksni::Tray for LweTray {
     }
 }
 
+/// The app's icon drawn `size` pixels square, in the ARGB byte order the tray protocol takes.
+fn app_icon(size: u32) -> Option<Icon> {
+    let tree = resvg::usvg::Tree::from_str(APP_ICON, &resvg::usvg::Options::default()).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
+    let scale = size as f32 / tree.size().width().max(tree.size().height());
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    let data = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+            [color.alpha(), color.red(), color.green(), color.blue()]
+        })
+        .collect();
+    Some(Icon { width: size as i32, height: size as i32, data })
+}
+
 /// The running tray icon.
 pub struct Tray {
     handle: Handle<LweTray>,
@@ -159,5 +180,17 @@ impl Tray {
         }
         self.last = state.clone();
         self.handle.update(move |tray| tray.state = state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_icon_can_be_drawn_for_the_tray() {
+        let icon = app_icon(32).expect("assets/lwe-gpui.svg is a readable SVG");
+        assert_eq!(icon.data.len(), 32 * 32 * 4);
+        assert!(icon.data.chunks(4).any(|argb| argb[0] == 255));
     }
 }

@@ -1,9 +1,10 @@
 //! The navigation of the three layouts: labelled sidebar, icon rail, and top tabs.
 
 use crate::ui::keyboard::Keyboard as _;
-use gpui::{ClickEvent, Context, Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{Img, img, ClickEvent, Context, Div, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
 
 use crate::{
+    assets::APP_ICON_PATH,
     app::Shell,
     theme,
     types::Page,
@@ -19,16 +20,8 @@ fn position(page: Page) -> f32 {
     Page::ALL.iter().position(|&p| p == page).unwrap_or(0) as f32
 }
 
-fn logo() -> Div {
-    div()
-        .size(px(28.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_lg()
-        .bg(rgb(theme::accent()))
-        .child(div().size(px(12.)).rounded_full().border_2().border_color(rgb(theme::accent_fg())))
+fn logo() -> Img {
+    img(APP_ICON_PATH).size(px(28.)).flex_none()
 }
 
 impl Shell {

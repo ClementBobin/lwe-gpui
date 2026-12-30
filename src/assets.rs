@@ -6,6 +6,12 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
+/// The app's own icon. The sidebar logo, the tray and the application menu entry all come from
+/// this one file: change `assets/lwe-gpui.svg` and build again.
+pub const APP_ICON: &str = include_str!("../assets/lwe-gpui.svg");
+/// The name `img()` loads it by.
+pub const APP_ICON_PATH: &str = "lwe-gpui.svg";
+
 /// The inside of the `<svg>` for each icon name.
 fn body(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -77,6 +83,10 @@ fn body(name: &str) -> Option<&'static str> {
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        // In its own colors, unlike the outline icons below.
+        if path == APP_ICON_PATH {
+            return Ok(Some(Cow::Borrowed(APP_ICON.as_bytes())));
+        }
         let name = path.strip_prefix("icons/").and_then(|n| n.strip_suffix(".svg"));
         Ok(name.and_then(body).map(|inner| {
             Cow::Owned(

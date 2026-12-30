@@ -2873,6 +2873,7 @@ dependencies = [
  "image",
  "imagesize",
  "ksni",
+ "resvg",
  "serde",
  "serde_json",
  "steamworks",
