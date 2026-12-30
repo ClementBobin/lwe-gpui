@@ -39,6 +39,7 @@ rustPlatform.buildRustPackage {
       ./Cargo.lock
       ./build.rs
       ./src
+      ./assets
     ];
   };
 
@@ -61,6 +62,9 @@ rustPlatform.buildRustPackage {
     # The Steamworks library comes with the crate. build.rs makes the binary look next to itself.
     steam_api=$(find target -name libsteam_api.so -path '*steamworks-sys*' -print -quit)
     install -Dm755 "$steam_api" $out/bin/libsteam_api.so
+    # The application menu entry and its icon.
+    install -Dm644 assets/lwe-gpui.desktop $out/share/applications/lwe-gpui.desktop
+    install -Dm644 assets/lwe-gpui.svg $out/share/icons/hicolor/scalable/apps/lwe-gpui.svg
 
     # Suffix, so a linux-wallpaperengine already on your PATH is preferred.
     wrapProgram $out/bin/lwe-gpui \

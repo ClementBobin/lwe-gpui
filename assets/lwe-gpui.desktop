@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Wallpaper Engine
+Comment=Browse and apply Wallpaper Engine wallpapers
+Exec=lwe-gpui
+Icon=lwe-gpui
+Categories=Settings;DesktopSettings;
+Keywords=wallpaper;
+StartupWMClass=lwe-gpui

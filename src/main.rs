@@ -38,6 +38,8 @@ fn open_main_window(shell: Entity<Shell>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions { title: Some("Linux Wallpaper Engine".into()), ..Default::default() }),
+        // The name of the desktop entry, so the compositor shows the window under its icon.
+        app_id: Some("lwe-gpui".into()),
         ..Default::default()
     };
     cx.open_window(options, move |_, _| shell).detach_and_log_err(cx);
@@ -75,6 +77,21 @@ fn main() {
         return;
     }
     let (commands, receiver) = async_channel::unbounded::<Command>();
+    // Only one app at a time: the previous one quits before this one touches anything.
+    match system::instance::take_over(&system::instance::folder()) {
+        Ok(listener) => {
+            let commands = commands.clone();
+            system::instance::listen(listener, move |newer| {
+                let _ = commands.send_blocking(Command::Quit);
+                // Closed by the system when this process ends.
+                std::mem::forget(newer);
+            });
+        }
+        Err(error) => eprintln!("lwe-gpui: cannot check for a running app: {error}"),
+    }
+    if let Err(error) = system::desktop_entry::install() {
+        eprintln!("lwe-gpui: cannot write the application menu entry: {error}");
+    }
     // Started before the window, so we know whether closing the window may keep the app alive.
     let tray = Settings::load().tray_enabled.then(|| Tray::start(commands)).flatten();
     let in_tray = tray.is_some();
@@ -121,7 +138,7 @@ fn main() {
         })
         .detach();
 
-        // Commands from the tray menu.
+        // Commands from the tray menu, and the request to quit from a newer app.
         let handler = shell.clone();
         cx.spawn(async move |cx| {
             while let Ok(command) = receiver.recv().await {

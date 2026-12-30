@@ -9,6 +9,18 @@ dev                 # cargo run
 
 With direnv, `direnv allow` enters the shell automatically.
 
+## Application menu
+
+The app adds itself to your application menu as **Linux Wallpaper Engine** the first time it runs
+(`~/.local/share/applications` and `~/.local/share/icons`), and keeps the entry pointing at the
+program you last started. It leaves an entry you wrote yourself alone. With Nix, the package
+installs the entry instead.
+
+## One app at a time
+
+Starting the app while it is already running, also when it sits in the tray, closes the previous one
+first. Its wallpapers stop, and the new app starts them again as "On startup, play" says in Settings.
+
 ## Nix / NixOS (flakes)
 
 x86_64 Linux only, with flakes enabled. Nix compiles the app from source the first time.
@@ -60,6 +72,9 @@ or in a Home Manager module:
   ];
 }
 ```
+
+Installed this way, the app is listed in your application menu as **Linux Wallpaper Engine**.
+(`nix run` adds no menu entry.)
 
 `nix flake update lwe-gpui` gets a newer version.
 

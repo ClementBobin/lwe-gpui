@@ -1,7 +1,9 @@
 //! Talks to the desktop: monitors, and later tray and fullscreen detection.
 
 pub mod autostart;
+pub mod desktop_entry;
 pub mod displays;
+pub mod instance;
 pub mod meta;
 pub mod themes;
 pub mod motion;
